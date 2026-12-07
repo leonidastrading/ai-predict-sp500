@@ -149,7 +149,6 @@ export default async function handler(req, res) {
     // After the close (or on a day with no session) show the session against its 9:35 forecast.
     const review = !live || (lastBar && toMin(lastBar.t) >= 959);
     const shown = review && morning.status === 'ok' ? morning : fc;
-    const brief = (f) => (f.status === 'ok' ? { checkpoint: f.checkpoint, range_pct: f.range_pct, range_usd: f.range_usd, projected_high: f.projected_high, projected_low: f.projected_low } : null);
 
     res.status(200).json({
       status: shown.status,
@@ -167,8 +166,9 @@ export default async function handler(req, res) {
       spx_per_spy: SPX_PER_SPY,
       path_so_far: path,
       forecast: shown,
-      morning_forecast: brief(morning),
-      preopen_forecast: brief(pre9),
+      // Full 9:35 and 9:00 forecasts so the page can show how the open forecasts are doing all day.
+      morning_forecast: morning.status === 'ok' ? morning : null,
+      preopen_forecast: pre9.status === 'ok' ? pre9 : null,
       model_info: { train: model.train, checkpoints: model.models.map((m) => ({ time: m.time, ...m.test })) },
     });
   } catch (e) {
