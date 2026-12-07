@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPY Move Forecast</title>
+<meta name="description" content="Forecast of today's SPY high-to-low range and the typical up-day and down-day paths, updated during the session.">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1c1d1f; --muted: #66686d; --line: #e3e3df;
+    --up: #1f8a5b; --up-soft: rgba(31,138,91,.16); --up-softer: rgba(31,138,91,.08);
+    --down: #c2413b; --down-soft: rgba(194,65,59,.16); --down-softer: rgba(194,65,59,.08);
+    --path: #1c1d1f; --accent: #3b5bdb; --warn-bg: #fff6e0; --warn-ink: #7a5300;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121315; --panel: #1b1c1f; --ink: #ececea; --muted: #9a9ca1; --line: #2c2e33;
+      --up: #3fbf86; --up-soft: rgba(63,191,134,.20); --up-softer: rgba(63,191,134,.09);
+      --down: #ef6a63; --down-soft: rgba(239,106,99,.20); --down-softer: rgba(239,106,99,.09);
+      --path: #ececea; --accent: #8ea4ff; --warn-bg: #2d2513; --warn-ink: #f0c76a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121315; --panel: #1b1c1f; --ink: #ececea; --muted: #9a9ca1; --line: #2c2e33;
+    --up: #3fbf86; --up-soft: rgba(63,191,134,.20); --up-softer: rgba(63,191,134,.09);
+    --down: #ef6a63; --down-soft: rgba(239,106,99,.20); --down-softer: rgba(239,106,99,.09);
+    --path: #ececea; --accent: #8ea4ff; --warn-bg: #2d2513; --warn-ink: #f0c76a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -.01em; }
+  h2 { font-size: 15px; margin: 28px 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  .status { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--up); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .big { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .small { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chartwrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 14px; }
+  svg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin: 8px 4px 2px; }
+  .sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .note { font-size: 13px; color: var(--muted); }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-top: 14px; }
+  .up { color: var(--up); } .down { color: var(--down); }
+  ul.note { padding-left: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SPY move forecast</h1>
+  <p class="sub">How big today's high-to-low range is likely to be, and how up days and down days have typically traveled from here.</p>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">Loading…</span></div>
+  <div id="msg"></div>
+
+  <div class="grid" id="cards"></div>
+
+  <div class="chartwrap">
+    <svg id="chart" viewBox="0 0 900 420" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--path)"></span>SPY so far</span>
+      <span><span class="sw" style="background:var(--up-soft)"></span>Up-day paths (25–75%, lighter 10–90%)</span>
+      <span><span class="sw" style="background:var(--down-soft)"></span>Down-day paths</span>
+      <span><span class="sw" style="background:var(--accent)"></span>Forecast high/low zone</span>
+    </div>
+  </div>
+  <p class="note" id="upshare"></p>
+
+  <div id="morning"></div>
+
+  <h2>How accurate it has been</h2>
+  <div class="tablewrap"><table id="acc"></table></div>
+  <p class="note">Tested on 2024–2026, days the model never saw. "Average miss" is the average error on the forecast range. "Simple rule" scales the range so far by its usual ratio for that time of day. "Band hit" is how often the actual range landed inside the 10–90% band (80% would be on target).</p>
+
+  <h2>About</h2>
+  <ul class="note">
+    <li>Model: median and 10%/90% quantile regressions on the range so far, the move so far, the opening gap, the last 1, 5 and 22 days' ranges, 22-day volatility, Monday, Friday and monthly-expiry Friday. A neural net and gradient boosting were tested and did not beat it.</li>
+    <li id="train"></li>
+    <li>Live data: Alpaca (SPY, consolidated tape up to 16 minutes ago plus IEX for the latest minutes). SPX points are SPY × 10.03, approximate. There is no VIX input.</li>
+    <li>The up and down bands are not two forecasts of direction. They show where prices have usually gone on days that finished above or below the current price; the share of each is printed under the chart.</li>
+    <li>After about 2:30 pm the 10–90% band is too narrow (it held 60–69% of test days).</li>
+    <li>Backtest-based statistics, not a recommendation and not investment advice.</li>
+  </ul>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const f2 = (x) => x.toFixed(2), f1 = (x) => x.toFixed(1);
+let timer = null;
+
+function card(label, big, small) {
+  return `<div class="card"><div class="label">${label}</div><div class="big">${big}</div><div class="small">${small}</div></div>`;
+}
+
+function draw(d) {
+  const f = d.forecast, svg = $('chart');
+  const narrow = svg.parentElement.clientWidth < 600;
+  const W = narrow ? 520 : 900, H = narrow ? 460 : 420, L = 48, R = 10, T = 14, B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const tmin = 570, tmax = 960;
+  const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
+  const ys = [...d.path_so_far.map((p) => p.c), f.projected_high['0.9'], f.projected_low['0.9']];
+  for (const fan of [f.path_up, f.path_down]) for (const q of ['0.1', '0.9']) ys.push(...fan[q]);
+  let lo = Math.min(...ys), hi = Math.max(...ys); const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const X = (m) => L + (m - tmin) / (tmax - tmin) * (W - L - R);
+  const Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  let s = '';
+  // grid + axes
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 5))); const nice = [1, 2, 5].map((k) => k * step).find((k) => (hi - lo) / k <= 7) || step * 10;
+  for (let v = Math.ceil(lo / nice) * nice; v <= hi; v += nice) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('--line')}"/>`;
+    s += `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="${css('--muted')}">${v.toFixed(nice < 1 ? 1 : 0)}</text>`;
+  }
+  for (const [lab, m] of (narrow ? [['9:30', 570], ['12:00', 720], ['3:00', 900]] : [['9:30', 570], ['11:00', 660], ['12:30', 750], ['2:00', 840], ['3:30', 930]])) {
+    s += `<text x="${X(m)}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${css('--muted')}">${lab}</text>`;
+  }
+  const xs = f.path_times.map(toMin);
+  const band = (fan, a, b, fill) => {
+    const top = xs.map((m, i) => `${X(m)},${Y(fan[b][i])}`).join(' ');
+    const bot = xs.map((m, i) => `${X(m)},${Y(fan[a][i])}`).reverse().join(' ');
+    return `<polygon points="${top} ${bot}" fill="${fill}"/>`;
+  };
+  const line = (fan, q, col) => `<polyline points="${xs.map((m, i) => `${X(m)},${Y(fan[q][i])}`).join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="5 4"/>`;
+  s += band(f.path_down, '0.1', '0.9', css('--down-softer')) + band(f.path_down, '0.25', '0.75', css('--down-soft'));
+  s += band(f.path_up, '0.1', '0.9', css('--up-softer')) + band(f.path_up, '0.25', '0.75', css('--up-soft'));
+  s += line(f.path_up, '0.5', css('--up')) + line(f.path_down, '0.5', css('--down'));
+  // forecast high/low zone
+  for (const [k, lbl] of [['projected_high', 'high'], ['projected_low', 'low']]) {
+    const y1 = Y(f[k]['0.25']), y2 = Y(f[k]['0.75']);
+    s += `<rect x="${W - R - 10}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${css('--accent')}" rx="2"/>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${Y(f[k]['0.5'])}" y2="${Y(f[k]['0.5'])}" stroke="${css('--accent')}" stroke-dasharray="2 4"/>`;
+    s += `<text x="${W - R - 14}" y="${Y(f[k]['0.5']) + (lbl === 'high' ? -5 : 13)}" text-anchor="end" font-size="12" fill="${css('--accent')}">forecast ${lbl} ${f2(f[k]['0.5'])}</text>`;
+  }
+  // open line
+  s += `<line x1="${L}" x2="${W - R}" y1="${Y(f.open)}" y2="${Y(f.open)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
+  s += `<text x="${L + 4}" y="${Y(f.open) - 4}" font-size="12" fill="${css('--muted')}">open ${f2(f.open)}</text>`;
+  // path so far
+  const pts = d.path_so_far.map((p) => `${X(toMin(p.t))},${Y(p.c)}`).join(' ');
+  s += `<polyline points="${pts}" fill="none" stroke="${css('--path')}" stroke-width="2.2"/>`;
+  const cpx = X(toMin(f.path_times[0]));
+  s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
+  svg.innerHTML = s;
+}
+
+function render(d) {
+  const live = !d.review;
+  $('dot').className = 'dot' + (live ? ' live' : '');
+  $('status').textContent = live
+    ? `Live · forecast from the ${d.forecast.checkpoint || ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
+    : `Market closed · the ${d.session} session against its 9:35 ET forecast`;
+  $('msg').innerHTML = '';
+  if (d.status !== 'ok') { $('msg').innerHTML = `<div class="warn">${d.message || 'No forecast yet.'}</div>`; return; }
+  const f = d.forecast, k = d.spx_per_spy;
+  const used = 100 * (f.high_so_far - f.low_so_far) / f.range_usd.p50;
+  if (d.review) {
+    const actual = d.session_high - d.session_low;
+    const inside = actual >= f.range_usd.p10 && actual <= f.range_usd.p90;
+    const closeMove = d.last_price - f.price_at_checkpoint;
+    $('cards').innerHTML =
+      card('9:35 forecast range', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
+      card('Actual range', `$${f2(actual)}`, `${f2(100 * actual / f.open)}% · ${inside ? 'inside' : 'outside'} the band<br>${actual >= f.range_usd.p50 ? '+' : ''}${f1(100 * (actual / f.range_usd.p50 - 1))}% vs the forecast`) +
+      card('Forecast vs actual high / low', `${f2(d.session_high)} / ${f2(d.session_low)}`, `forecast zone ${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}<br>90% outer ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}`) +
+      card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}$${f2(Math.abs(closeMove))}`, `forecast typical ±$${f2(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}`);
+    $('upshare').innerHTML = `Bands are the up-day and down-day paths as forecast at 9:35; the solid line is what SPY actually did.`;
+    draw(d); $('morning').innerHTML = '';
+    renderAcc(d); return;
+  }
+  $('cards').innerHTML =
+    card('Forecast day range (high to low)', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
+    card('Range so far', `$${f2(f.high_so_far - f.low_so_far)}`, `${f2(f.range_so_far_pct)}% · ${Math.round(used)}% of the forecast used`) +
+    card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(f.high_so_far)} / ${f2(f.low_so_far)}`) +
+    card('Move from here to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`);
+  $('upshare').innerHTML = `From ${f.checkpoint} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
+  draw(d);
+  renderAcc(d);
+  $('morning').innerHTML = '';
+}
+
+function renderAcc(d) {
+  $('acc').innerHTML = '<tr><th>Checkpoint (ET)</th><th>Average miss</th><th>Simple rule miss</th><th>Band hit</th></tr>' +
+    d.model_info.checkpoints.map((c) => `<tr><td>${c.time}</td><td>±${Math.round(100 * (Math.exp(c.mae) - 1))}%</td><td>±${Math.round(100 * (Math.exp(c.base_mae) - 1))}%</td><td>${Math.round(100 * c.band_cover)}%</td></tr>`).join('');
+  $('train').textContent = `Training: ${d.model_info.train}.`;
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/forecast', { cache: 'no-store' });
+    const d = await r.json();
+    if (d.status === 'error') { $('status').textContent = 'Error'; $('msg').innerHTML = `<div class="warn">${d.message}</div>`; return; }
+    render(d);
+    clearTimeout(timer);
+    if (!d.review) timer = setTimeout(load, 60000);
+  } catch (e) {
+    $('status').textContent = 'Could not load the forecast';
+    $('msg').innerHTML = `<div class="warn">${e}</div>`;
+  }
+}
+load();
+</script>
+</body>
+</html>
