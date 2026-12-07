@@ -1,0 +1,6 @@
+{
+  "name": "ai-predict-sp500",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" }
+}
