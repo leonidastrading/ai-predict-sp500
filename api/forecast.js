@@ -1,8 +1,9 @@
 // GET /api/forecast — today's SPY range forecast and up/down path bands.
 // Data: Alpaca market data with the account's own keys (env ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY).
-//   Prior sessions: SIP 30-minute bars (consolidated tape), regular hours only.
+//   Prior sessions, after-hours and pre-market: SIP 30-minute bars (consolidated tape) including extended hours.
 //   Today: SIP 1-minute bars up to 16 minutes ago + IEX 1-minute bars for the most recent minutes
 //   (the free plan does not allow the latest 15 minutes of SIP data).
+// Timeline (ET): from 9:16 the 9:00 pre-open forecast; from 9:35 the intraday forecasts; after the close, review.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { forecast, toMin } from '../lib/model.js';
@@ -10,6 +11,7 @@ import { forecast, toMin } from '../lib/model.js';
 const model = JSON.parse(readFileSync(join(process.cwd(), 'model.json'), 'utf8'));
 const BASE = 'https://data.alpaca.markets/v2/stocks/SPY/bars';
 const SPX_PER_SPY = 10.03; // approximate; SPX is not available from Alpaca
+const PREOPEN_READY = toMin('09:16'); // 9:00 bar is on the free SIP feed 15 minutes later
 
 const etParts = (d) => {
   const f = new Intl.DateTimeFormat('en-CA', {
@@ -33,12 +35,36 @@ async function bars(params, headers) {
     token = j.next_page_token;
     if (!token) break;
   }
-  return out.map((b) => ({ ...etParts(new Date(b.t)), o: b.o, h: b.h, l: b.l, c: b.c }));
+  return out.map((b) => ({ ...etParts(new Date(b.t)), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }));
 }
 
 const regular = (b) => toMin(b.hm) >= 570 && toMin(b.hm) < 960; // bar starts 9:30..15:59 ET
+const preMarket = (b) => toMin(b.hm) >= 240 && toMin(b.hm) < 540; // 30-min bars starting 4:00..8:30 = 4:00-9:00
+const afterHours = (b) => toMin(b.hm) >= 960 && toMin(b.hm) < 1200; // 16:00-20:00
 
-let dailyCache = { key: null, days: null };
+// Per-date summary from 30-minute bars: regular-session OHLC, pre-market to 9:00, after-hours.
+function summarise(b30) {
+  const by = new Map();
+  for (const b of b30) {
+    if (!by.has(b.date)) by.set(b.date, []);
+    by.get(b.date).push(b);
+  }
+  const out = new Map();
+  for (const [date, bs] of by) {
+    const reg = bs.filter(regular), pre = bs.filter(preMarket), post = bs.filter(afterHours);
+    const e = { date, nreg: reg.length };
+    if (reg.length) Object.assign(e, { o: reg[0].o, h: Math.max(...reg.map((x) => x.h)), l: Math.min(...reg.map((x) => x.l)), c: reg[reg.length - 1].c, last_reg: reg[reg.length - 1].hm });
+    if (pre.length) Object.assign(e, { pre_h: Math.max(...pre.map((x) => x.h)), pre_l: Math.min(...pre.map((x) => x.l)), pre_v: pre.reduce((s, x) => s + (x.v || 0), 0), p900: pre[pre.length - 1].c });
+    if (post.length) Object.assign(e, { post_h: Math.max(...post.map((x) => x.h)), post_l: Math.min(...post.map((x) => x.l)) });
+    out.set(date, e);
+  }
+  return out;
+}
+
+// A completed regular session (7 half-hour bars covers early-close days).
+const complete = (e) => e.nreg >= 7 && e.last_reg >= '12:30';
+
+let cache = { key: null, sum: null };
 
 export default async function handler(req, res) {
   try {
@@ -51,31 +77,31 @@ export default async function handler(req, res) {
     const headers = { 'APCA-API-KEY-ID': keyId, 'APCA-API-SECRET-KEY': secret };
     const now = new Date();
     const nowEt = etParts(now);
+    const nowMin = toMin(nowEt.hm);
+    const preReady = nowMin >= PREOPEN_READY;
 
-    // Prior sessions (30-minute SIP bars over the last 60 calendar days), cached per ET date.
-    if (dailyCache.key !== nowEt.date) {
+    // 30-minute SIP bars with extended hours over the last 60 calendar days. Refetched when the day changes,
+    // once today's pre-market to 9:00 is complete, and after the close.
+    const key = `${nowEt.date}|${preReady}|${nowMin >= 16 * 60 + 16}`;
+    if (cache.key !== key) {
       const start = new Date(now.getTime() - 60 * 864e5).toISOString();
       const end = new Date(now.getTime() - 16 * 60e3).toISOString();
-      const b30 = (await bars({ timeframe: '30Min', start, end, feed: 'sip' }, headers)).filter(regular);
-      const byDay = new Map();
-      for (const b of b30) {
-        if (!byDay.has(b.date)) byDay.set(b.date, []);
-        byDay.get(b.date).push(b);
-      }
-      const days = [];
-      for (const [date, bs] of byDay) {
-        if (bs.length < 13) continue; // full sessions only (13 half-hour bars)
-        days.push({ date, o: bs[0].o, h: Math.max(...bs.map((x) => x.h)), l: Math.min(...bs.map((x) => x.l)), c: bs[bs.length - 1].c });
-      }
-      dailyCache = { key: nowEt.date, days };
+      cache = { key, sum: summarise(await bars({ timeframe: '30Min', start, end, feed: 'sip' }, headers)) };
     }
-    let days = dailyCache.days.filter((d) => d.date < nowEt.date);
+    const sum = cache.sum;
+    const priorDays = (session) => [...sum.values()].filter((e) => e.date < session && complete(e));
+    const preOf = (session) => {
+      const e = sum.get(session);
+      if (!e || e.p900 === undefined) return null;
+      if (session === nowEt.date && !preReady) return null; // 8:30 bar not complete yet
+      return { h: e.pre_h, l: e.pre_l, v: e.pre_v, p900: e.p900 };
+    };
 
-    // Session to show: today if it has bars, otherwise the most recent full session.
+    // Today's regular-session minute bars.
     const dayStart = new Date(`${nowEt.date}T00:00:00-05:00`);
     const sipEnd = new Date(now.getTime() - 16 * 60e3);
     let todayBars = [];
-    const marketStarted = toMin(nowEt.hm) >= 570;
+    const marketStarted = nowMin >= 570;
     if (marketStarted && sipEnd > dayStart) {
       todayBars = (await bars({ timeframe: '1Min', start: dayStart.toISOString(), end: sipEnd.toISOString(), feed: 'sip' }, headers))
         .filter((b) => b.date === nowEt.date && regular(b));
@@ -86,52 +112,63 @@ export default async function handler(req, res) {
     todayBars = todayBars.concat(iex);
 
     let session = nowEt.date;
-    let evalMin = toMin(nowEt.hm);
+    let evalMin = nowMin;
     let live = true;
+    let preopen = false;
     if (!todayBars.length) {
-      // Market not open yet today (or closed): replay the last full session as of 15:30.
-      const lastDay = dailyCache.days[dailyCache.days.length - 1];
-      session = lastDay.date;
-      days = dailyCache.days.filter((d) => d.date < session);
-      const s = new Date(`${session}T06:00:00-05:00`); // covers 9:30-16:00 ET in both EST and EDT
-      todayBars = (await bars({ timeframe: '1Min', start: s.toISOString(), end: new Date(s.getTime() + 12 * 3600e3).toISOString(), feed: 'sip' }, headers))
-        .filter((b) => b.date === session && regular(b));
-      evalMin = 16 * 60;
-      live = false;
+      const todayPre = preOf(nowEt.date);
+      if (todayPre && nowMin < 570 + 15) {
+        preopen = true; // pre-open forecast from the 9:00 price
+      } else {
+        // Market not open today (or no data): replay the last full session.
+        const full = [...sum.values()].filter((e) => complete(e) && e.date <= nowEt.date);
+        session = full[full.length - 1].date;
+        const s = new Date(`${session}T06:00:00-05:00`); // covers 9:30-16:00 ET in both EST and EDT
+        todayBars = (await bars({ timeframe: '1Min', start: s.toISOString(), end: new Date(s.getTime() + 12 * 3600e3).toISOString(), feed: 'sip' }, headers))
+          .filter((b) => b.date === session && regular(b));
+        evalMin = 16 * 60;
+        live = false;
+      }
     }
+    const days = priorDays(session);
     const tb = todayBars.map((b) => ({ t: b.hm, o: b.o, h: b.h, l: b.l, c: b.c }));
-    const today = { date: session, open: tb[0].o, bars: tb };
+    const today = { date: session, open: tb.length ? tb[0].o : null, bars: tb, pre: preOf(session) };
 
     const fc = forecast(model, days, today, Math.min(evalMin, 16 * 60));
-    // Morning (9:35) forecast for the same session, to compare with what actually happened.
-    const morning = forecast(model, days, today, toMin('09:35'));
+    const morning = tb.length ? forecast(model, days, today, toMin('09:35')) : { status: 'waiting' };
+    const pre9 = forecast(model, days, today, toMin('09:00'));
 
     // 5-minute path so far for the chart.
     const path = [];
     const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-    path.push({ t: '09:30', c: tb[0].o });
-    for (const b of tb) { const end = toMin(b.t) + 1; if (end % 5 === 0) path.push({ t: hhmm(end), c: b.c }); }
-    const lastBar = tb[tb.length - 1];
-    // After the close (or before today's open) show the session against its 9:35 forecast.
-    const review = !live || toMin(lastBar.t) >= 959;
+    if (tb.length) {
+      path.push({ t: '09:30', c: tb[0].o });
+      for (const b of tb) { const end = toMin(b.t) + 1; if (end % 5 === 0) path.push({ t: hhmm(end), c: b.c }); }
+    }
+    const lastBar = tb.length ? tb[tb.length - 1] : null;
+    // After the close (or on a day with no session) show the session against its 9:35 forecast.
+    const review = !live || (lastBar && toMin(lastBar.t) >= 959);
     const shown = review && morning.status === 'ok' ? morning : fc;
+    const brief = (f) => (f.status === 'ok' ? { checkpoint: f.checkpoint, range_pct: f.range_pct, range_usd: f.range_usd, projected_high: f.projected_high, projected_low: f.projected_low } : null);
 
     res.status(200).json({
       status: shown.status,
       message: shown.message,
       live,
-      review,
+      review: Boolean(review),
+      preopen,
       session,
       as_of_et: `${nowEt.date} ${nowEt.hm}`,
-      last_bar_et: lastBar.t,
-      last_price: lastBar.c,
-      session_high: Math.max(...tb.map((b) => b.h)),
-      session_low: Math.min(...tb.map((b) => b.l)),
-      session_complete: toMin(lastBar.t) >= 959,
+      last_bar_et: lastBar ? lastBar.t : '09:00',
+      last_price: lastBar ? lastBar.c : (today.pre ? today.pre.p900 : null),
+      session_high: tb.length ? Math.max(...tb.map((b) => b.h)) : null,
+      session_low: tb.length ? Math.min(...tb.map((b) => b.l)) : null,
+      session_complete: Boolean(lastBar && toMin(lastBar.t) >= 959),
       spx_per_spy: SPX_PER_SPY,
       path_so_far: path,
       forecast: shown,
-      morning_forecast: morning.status === 'ok' ? { range_pct: morning.range_pct, range_usd: morning.range_usd } : null,
+      morning_forecast: brief(morning),
+      preopen_forecast: brief(pre9),
       model_info: { train: model.train, checkpoints: model.models.map((m) => ({ time: m.time, ...m.test })) },
     });
   } catch (e) {
