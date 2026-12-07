@@ -1,0 +1,23 @@
+board,player,side,scored_calls,repeats_not_scored,open,closed,wins,hit_rate,median_points,mean_without_best_and_worst,banked_points_vs_sector,banked_points_vs_spy,in_play_points,luck_p_value,best,best_points,worst,worst_points
+leaderboard,You,long,38,0,38,0,0,,,,,,1187,,,,,
+leaderboard,You,short,9,0,5,4,3,0.75,60,60,883,859,-382,0.3125,CAPR short,774,BABA short,-11
+leaderboard,Scout · down drift,short,20,0,18,2,2,1,33,,65,107,148,0.25,UPST short,50,AAOI short,15
+leaderboard,Stream file · agent,long,2,0,1,1,1,1,65,,65,52,39,0.5,SONY long,65,,
+leaderboard,Stream file · agent,short,1,0,1,0,0,,,,,,-12,,,,,
+leaderboard,Scout · story desk,long,13,3,9,4,0,0,-47,-47,-181,-181,-152,1,AMAT long,-26,ZM long,-60
+leaderboard,Scout · story desk,short,23,7,19,4,2,0.5,48,48,245,302,0,0.6875,MSTR short,156,NVDA short,-6
+leaderboard,Scout · your websites,long,5,0,3,2,0,0,-29,,-59,-38,14,1,SMH long,-17,NVDA long,-42
+leaderboard,Scout · your websites,short,4,0,3,1,1,1,96,,96,129,115,0.5,DELL short,96,,
+leaderboard,Scout · Trump posts,long,1,0,1,0,0,,,,,,-8,,,,,
+leaderboard,Scout · Trump posts,short,1,0,1,0,0,,,,,,11,,,,,
+leaderboard,Scout · investigations,long,3,0,2,1,0,0,-21,,-21,-8,144,1,LION long,-21,,
+leaderboard,Scout · trend desk,long,17,0,16,1,0,0,-43,,-43,-56,469,1,TTWO long,-43,,
+leaderboard,Scout · trend desk,short,5,0,4,1,0,0,-6,,-6,-3,-108,1,BMNR short,-6,,
+leaderboard,Stream file · host,long,3,0,0,3,1,0.3333,-43,-43,-83,-65,,0.875,AMD long,26,ZM long,-66
+leaderboard,Your bot (GitHub inbox),long,136,42,111,25,15,0.6,3,2,-139,-44,3525,0.2122,AKAM long,130,PRE long,-304
+leaderboard,Your bot (GitHub inbox),short,113,13,89,24,15,0.625,5,3,27,128,-413,0.1537,DELL short,96,DBX short,-145
+leaderboard,Scout · downgrade drift,short,5,0,2,3,1,0.3333,-46,-46,-167,-180,-157,0.875,SHLS short,14,AADX short,-135
+leaderboard,"Scout · insiders, filings & Congress",long,52,0,48,4,0,0,-115,-115,-792,-797,2108,1,CAT long,-13,OPAL long,-549
+leaderboard,"Scout · insiders, filings & Congress",short,3,0,3,0,0,,,,,,-83,,,,,
+study only,Scout · themes (consensus),long,3,0,2,1,1,1,4,,4,-19,230,0.5,MU long,4,,
+study only,Scout · themes (consensus),short,1,0,0,1,1,1,7,,7,30,,0.5,ORCL short,7,,
