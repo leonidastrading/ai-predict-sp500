@@ -80,13 +80,14 @@
 
   <h2>How accurate it has been</h2>
   <div class="tablewrap"><table id="acc"></table></div>
-  <p class="note">Tested on 2024–2026, days the model never saw. "Average miss" is the average error on the forecast range. "Simple rule" scales the range so far by its usual ratio for that time of day. "Band hit" is how often the actual range landed inside the 10–90% band (80% would be on target).</p>
+  <p class="note">Tested on 2024–2026, days the model never saw. "Average miss" is the average error on the forecast range. "Simple rule" scales the range so far by its usual ratio for that time of day; for the 9:00 row it is the same model without the overnight inputs. "Band hit" is how often the actual range landed inside the 10–90% band (80% would be on target).</p>
 
   <h2>About</h2>
   <ul class="note">
-    <li>Model: median and 10%/90% quantile regressions on the range so far, the move so far, the opening gap, the last 1, 5 and 22 days' ranges, 22-day volatility, Monday, Friday and monthly-expiry Friday. A neural net and gradient boosting were tested and did not beat it.</li>
+    <li>Model: median and 10%/90% quantile regressions on the range so far, the move so far, the opening gap, the last 1, 5 and 22 days' ranges, 22-day volatility, Monday, Friday and monthly-expiry Friday. Up to 12:00 it also uses the overnight action to 9:00 ET: the range from yesterday's close through after-hours and pre-market, and pre-market volume against its 20-day norm. A neural net and gradient boosting were tested and did not beat it.</li>
+    <li>Pre-open forecast: made from the 9:00 ET pre-market price and shown from about 9:16 ET (the free data feed runs 15 minutes behind) until the 9:35 forecast replaces it.</li>
     <li id="train"></li>
-    <li>Live data: Alpaca (SPY, consolidated tape up to 16 minutes ago plus IEX for the latest minutes). SPX points are SPY × 10.03, approximate. There is no VIX input.</li>
+    <li>Live data: Alpaca (SPY, consolidated tape including pre-market and after-hours up to 16 minutes ago, plus IEX for the latest minutes). SPX points are SPY × 10.03, approximate. There is no VIX input.</li>
     <li>The up and down bands are not two forecasts of direction. They show where prices have usually gone on days that finished above or below the current price; the share of each is printed under the chart.</li>
     <li>After about 2:30 pm the 10–90% band is too narrow (it held 60–69% of test days).</li>
     <li>Backtest-based statistics, not a recommendation and not investment advice.</li>
@@ -141,21 +142,28 @@ function draw(d) {
     s += `<line x1="${L}" x2="${W - R}" y1="${Y(f[k]['0.5'])}" y2="${Y(f[k]['0.5'])}" stroke="${css('--accent')}" stroke-dasharray="2 4"/>`;
     s += `<text x="${W - R - 14}" y="${Y(f[k]['0.5']) + (lbl === 'high' ? -5 : 13)}" text-anchor="end" font-size="12" fill="${css('--accent')}">forecast ${lbl} ${f2(f[k]['0.5'])}</text>`;
   }
-  // open line
-  s += `<line x1="${L}" x2="${W - R}" y1="${Y(f.open)}" y2="${Y(f.open)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
-  s += `<text x="${L + 4}" y="${Y(f.open) - 4}" font-size="12" fill="${css('--muted')}">open ${f2(f.open)}</text>`;
+  // open line (or the 9:00 pre-market price before the open)
+  const ref = f.open ?? f.price_at_checkpoint, refLab = f.open ? 'open' : '9:00 pre-market';
+  s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
+  s += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}">${refLab} ${f2(ref)}</text>`;
   // path so far
-  const pts = d.path_so_far.map((p) => `${X(toMin(p.t))},${Y(p.c)}`).join(' ');
-  s += `<polyline points="${pts}" fill="none" stroke="${css('--path')}" stroke-width="2.2"/>`;
-  const cpx = X(toMin(f.path_times[0]));
-  s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
+  if (d.path_so_far.length) {
+    const pts = d.path_so_far.map((p) => `${X(toMin(p.t))},${Y(p.c)}`).join(' ');
+    s += `<polyline points="${pts}" fill="none" stroke="${css('--path')}" stroke-width="2.2"/>`;
+  }
+  if (f.kind !== 'range') {
+    const cpx = X(toMin(f.path_times[0]));
+    s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
+  }
   svg.innerHTML = s;
 }
 
 function render(d) {
   const live = !d.review;
   $('dot').className = 'dot' + (live ? ' live' : '');
-  $('status').textContent = live
+  $('status').textContent = d.preopen
+    ? `Pre-open · forecast from the 9:00 ET pre-market price ${d.last_price ? f2(d.last_price) : ''} · intraday forecasts start at 9:35 ET`
+    : live
     ? `Live · forecast from the ${d.forecast.checkpoint || ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
     : `Market closed · the ${d.session} session against its 9:35 ET forecast`;
   $('msg').innerHTML = '';
@@ -172,8 +180,19 @@ function render(d) {
       card('Forecast vs actual high / low', `${f2(d.session_high)} / ${f2(d.session_low)}`, `forecast zone ${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}<br>90% outer ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}`) +
       card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}$${f2(Math.abs(closeMove))}`, `forecast typical ±$${f2(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}`);
     $('upshare').innerHTML = `Bands are the up-day and down-day paths as forecast at 9:35; the solid line is what SPY actually did.`;
-    draw(d); $('morning').innerHTML = '';
+    draw(d);
+    const p9 = d.preopen_forecast;
+    $('morning').innerHTML = p9 ? `<p class="note">The 9:00 pre-open forecast for this session was $${f2(p9.range_usd.p50)} (80% band $${f2(p9.range_usd.p10)}–$${f2(p9.range_usd.p90)}); the actual range was $${f2(actual)}.</p>` : '';
     renderAcc(d); return;
+  }
+  if (f.kind === 'range') {
+    $('cards').innerHTML =
+      card('Pre-open forecast day range', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
+      card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>from the 9:00 price ${f2(f.price_at_checkpoint)}`) +
+      card('9:00 price to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`) +
+      card('Overnight inputs', `${f2(100 * (Math.exp(f.features.on9) - 1e-4))}%`, `overnight range vs yesterday's close<br>pre-market volume ${f1(Math.exp(f.features.vr9))}× its 20-day norm`);
+    $('upshare').innerHTML = `From the 9:00 pre-market price, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above it and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The first point of each band is the 9:30 open.`;
+    draw(d); renderAcc(d); $('morning').innerHTML = ''; return;
   }
   $('cards').innerHTML =
     card('Forecast day range (high to low)', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
