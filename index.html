@@ -54,6 +54,12 @@
   .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-top: 14px; }
   .up { color: var(--up); } .down { color: var(--down); }
   ul.note { padding-left: 18px; }
+  .views { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 4px 10px; align-items: center; font-size: 13px; color: var(--muted); }
+  .views button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  .views button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .views button:disabled { opacity: .4; cursor: default; }
+  @media (max-width: 600px) { #score .wide { display: none; } }
+  td.ok { color: var(--up); } td.miss { color: var(--down); }
 </style>
 </head>
 <body>
@@ -65,7 +71,12 @@
 
   <div class="grid" id="cards"></div>
 
+  <h2 id="scoreh">Today's open forecasts vs what happened</h2>
+  <div class="tablewrap"><table id="score"></table></div>
+  <p class="note" id="scorenote"></p>
+
   <div class="chartwrap">
+    <div class="views" id="views"></div>
     <svg id="chart" viewBox="0 0 900 420" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
     <div class="legend">
       <span><span class="sw" style="background:var(--path)"></span>SPY so far</span>
@@ -102,8 +113,8 @@ function card(label, big, small) {
   return `<div class="card"><div class="label">${label}</div><div class="big">${big}</div><div class="small">${small}</div></div>`;
 }
 
-function draw(d) {
-  const f = d.forecast, svg = $('chart');
+function draw(d, f) {
+  const svg = $('chart');
   const narrow = svg.parentElement.clientWidth < 600;
   const W = narrow ? 520 : 900, H = narrow ? 460 : 420, L = 48, R = 10, T = 14, B = 34;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -153,9 +164,49 @@ function draw(d) {
   }
   if (f.kind !== 'range') {
     const cpx = X(toMin(f.path_times[0]));
+    s += `<text x="${cpx + 4}" y="${T + 10}" font-size="12" fill="${css('--muted')}">${f.checkpoint} forecast</text>`;
     s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
   }
   svg.innerHTML = s;
+}
+
+let view = null; // 'latest' | '09:35' | '09:00'; null = default for the state
+const VIEWS = [['latest', 'Latest'], ['09:35', '9:35 open forecast'], ['09:00', '9:00 pre-open forecast']];
+function pick(d) {
+  const v = view || (d.review ? '09:35' : 'latest');
+  const f = v === '09:35' ? d.morning_forecast : v === '09:00' ? d.preopen_forecast : d.forecast;
+  return { v, f: f || d.forecast };
+}
+function renderViews(d) {
+  const { v } = pick(d);
+  const has = { latest: !d.review, '09:35': !!d.morning_forecast, '09:00': !!d.preopen_forecast };
+  $('views').innerHTML = 'Show on chart: ' + VIEWS.filter(([k]) => has[k]).map(([k, lab]) =>
+    `<button type="button" data-v="${k}" aria-pressed="${k === v}">${k === 'latest' ? `${lab} (${d.forecast.checkpoint})` : lab}</button>`).join('');
+  for (const b of $('views').querySelectorAll('button')) b.onclick = () => { view = b.dataset.v; draw(d, pick(d).f); renderViews(d); };
+}
+function renderScore(d) {
+  const rows = [];
+  if (d.preopen_forecast) rows.push(['9:00 pre-open', d.preopen_forecast]);
+  if (d.morning_forecast) rows.push(['9:35 open', d.morning_forecast]);
+  if (!d.review && d.forecast.status === 'ok' && !['09:00', '09:35'].includes(d.forecast.checkpoint)) rows.push([`${d.forecast.checkpoint} latest`, d.forecast]);
+  if (!rows.length || d.session_high == null) { $('score').innerHTML = ''; $('scoreh').style.display = 'none'; $('scorenote').textContent = ''; return; }
+  $('scoreh').style.display = '';
+  const done = d.session_complete, act = d.session_high - d.session_low;
+  $('scoreh').textContent = done ? `How the ${d.session} forecasts worked out` : "Today's open forecasts vs the range so far";
+  const verdict = (f) => {
+    const r = f.range_usd;
+    if (done) return act < r.p10 ? ['below the band', 'miss'] : act > r.p90 ? ['above the band', 'miss'] : ['inside the band', 'ok'];
+    return act > r.p90 ? ['already above the band', 'miss'] : act >= r.p10 ? ['inside the band so far', 'ok'] : ['below the band so far', ''];
+  };
+  $('score').innerHTML = `<tr><th>Forecast</th><th>Range forecast</th><th class="wide">80% band</th><th>${done ? 'Actual range' : 'Range so far'}</th><th>vs forecast</th><th>Result</th><th class="wide">High / low forecast</th><th class="wide">${done ? 'Actual' : 'So far'}</th></tr>` +
+    rows.map(([lab, f]) => {
+      const [txt, cls] = verdict(f);
+      const pct = 100 * (act / f.range_usd.p50 - 1);
+      return `<tr><td>${lab}</td><td>$${f2(f.range_usd.p50)}</td><td class="wide">$${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}</td><td>$${f2(act)}</td><td>${pct >= 0 ? '+' : ''}${Math.round(pct)}%</td><td class="${cls}">${txt}</td><td class="wide">${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}</td><td class="wide">${f2(d.session_high)} / ${f2(d.session_low)}</td></tr>`;
+    }).join('');
+  $('scorenote').textContent = done
+    ? 'Final. The band is the 10–90% range; about 8 days in 10 should land inside it.'
+    : `Live, as of ${d.last_bar_et} ET. A range below the band "so far" can still grow into it before the close; one above it is already a miss.`;
 }
 
 function render(d) {
@@ -169,7 +220,9 @@ function render(d) {
   $('msg').innerHTML = '';
   if (d.status !== 'ok') { $('msg').innerHTML = `<div class="warn">${d.message || 'No forecast yet.'}</div>`; return; }
   const f = d.forecast, k = d.spx_per_spy;
-  const used = 100 * (f.high_so_far - f.low_so_far) / f.range_usd.p50;
+  // Live high/low of the session (every minute), not frozen at the checkpoint.
+  const hiNow = d.session_high ?? f.high_so_far, loNow = d.session_low ?? f.low_so_far;
+  const used = 100 * (hiNow - loNow) / f.range_usd.p50;
   if (d.review) {
     const actual = d.session_high - d.session_low;
     const inside = actual >= f.range_usd.p10 && actual <= f.range_usd.p90;
@@ -180,9 +233,8 @@ function render(d) {
       card('Forecast vs actual high / low', `${f2(d.session_high)} / ${f2(d.session_low)}`, `forecast zone ${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}<br>90% outer ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}`) +
       card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}$${f2(Math.abs(closeMove))}`, `forecast typical ±$${f2(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}`);
     $('upshare').innerHTML = `Bands are the up-day and down-day paths as forecast at 9:35; the solid line is what SPY actually did.`;
-    draw(d);
-    const p9 = d.preopen_forecast;
-    $('morning').innerHTML = p9 ? `<p class="note">The 9:00 pre-open forecast for this session was $${f2(p9.range_usd.p50)} (80% band $${f2(p9.range_usd.p10)}–$${f2(p9.range_usd.p90)}); the actual range was $${f2(actual)}.</p>` : '';
+    draw(d, pick(d).f); renderViews(d); renderScore(d);
+    $('morning').innerHTML = '';
     renderAcc(d); return;
   }
   if (f.kind === 'range') {
@@ -192,15 +244,15 @@ function render(d) {
       card('9:00 price to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`) +
       card('Overnight inputs', `${f2(100 * (Math.exp(f.features.on9) - 1e-4))}%`, `overnight range vs yesterday's close<br>pre-market volume ${f1(Math.exp(f.features.vr9))}× its 20-day norm`);
     $('upshare').innerHTML = `From the 9:00 pre-market price, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above it and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The first point of each band is the 9:30 open.`;
-    draw(d); renderAcc(d); $('morning').innerHTML = ''; return;
+    draw(d, f); $('views').innerHTML = ''; renderScore(d); renderAcc(d); $('morning').innerHTML = ''; return;
   }
   $('cards').innerHTML =
     card('Forecast day range (high to low)', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
-    card('Range so far', `$${f2(f.high_so_far - f.low_so_far)}`, `${f2(f.range_so_far_pct)}% · ${Math.round(used)}% of the forecast used`) +
-    card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(f.high_so_far)} / ${f2(f.low_so_far)}`) +
+    card('Range so far', `$${f2(hiNow - loNow)}`, `${f2(100 * (hiNow - loNow) / f.open)}% · ${Math.round(used)}% of the forecast used<br>as of ${d.last_bar_et} ET`) +
+    card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(hiNow)} / ${f2(loNow)}`) +
     card('Move from here to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`);
   $('upshare').innerHTML = `From ${f.checkpoint} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
-  draw(d);
+  draw(d, pick(d).f); renderViews(d); renderScore(d);
   renderAcc(d);
   $('morning').innerHTML = '';
 }
