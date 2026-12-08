@@ -400,6 +400,8 @@ function renderHist() {
   if ($('trackall')) $('trackall').onclick = () => { histAll = !histAll; renderHist(); };
 }
 
+// Backtest of the same rules on real SPXW 0DTE bid/ask, Jan 2024 - 4 Dec 2026 (QuantConnect, out-of-sample levels).
+window.TOUCH_BT = '<b>Backtest (real SPX 0DTE prices, Jan 2024 \u2013 4 Dec 2026, about 1,120 trades):</b> no reliable edge. Per trade, 20 delta \u2212$4 held / \u2212$16 stopped, 30 delta +$1 / \u2212$3, 40 delta \u2212$3 / +$16, against credits of about $360\u2013$900; drawdowns about $27,000\u2013$48,000 per contract, and every version lost money in 2025. Calls at the forecast high did better than puts at the low (30 delta held: +$19,100 vs \u2212$17,900).';
 // ---- SPX 0DTE touch tally: sell a call when SPY reaches the forecast high, a put at the forecast low (paper, /api/touch).
 let touch = null, touchDelta = '0.3';
 const money = (x) => (x == null ? '\u2013' : `<span class="${x > 0 ? 'up' : x < 0 ? 'down' : ''}">${x < 0 ? '\u2212' : ''}$${Math.abs(Math.round(x)).toLocaleString('en-US')}</span>`);
