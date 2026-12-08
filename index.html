@@ -63,7 +63,8 @@
   .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
   button.link { font: inherit; font-size: 13px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
   #viewing { margin-top: 8px; font-size: 13px; }
-  #trackdays td:first-child { white-space: nowrap; }
+  #trackdays td:first-child, #touch td:first-child { white-space: nowrap; }
+  #touch td.tr { text-align: left; min-width: 250px; }
   @media (max-width: 600px) { #trackdays .wide, #tracksum .wide { display: none; } }
 </style>
 </head>
@@ -101,6 +102,11 @@
   <p class="note" id="tracknote">Loading the track record…</p>
   <div class="tablewrap"><table id="trackdays"></table></div>
   <p class="note" id="trackmore"></p>
+
+  <h2>SPX 0DTE touch tally (paper)</h2>
+  <div class="views" id="touchset"></div>
+  <div class="tablewrap"><table id="touch"></table></div>
+  <p class="note" id="touchnote">Loading the tally…</p>
 
   <h2>How accurate it has been</h2>
   <div class="tablewrap"><table id="acc"></table></div>
@@ -357,6 +363,41 @@ function renderHist() {
   if ($('trackall')) $('trackall').onclick = () => { histAll = !histAll; renderHist(); };
 }
 
+// ---- SPX 0DTE touch tally: sell a call when SPY reaches the forecast high, a put at the forecast low (paper, /api/touch).
+let touch = null, touchDelta = '0.3';
+const money = (x) => (x == null ? '\u2013' : `<span class="${x > 0 ? 'up' : x < 0 ? 'down' : ''}">${x < 0 ? '\u2212' : ''}$${Math.abs(Math.round(x)).toLocaleString('en-US')}</span>`);
+function renderTouch() {
+  const t = touch;
+  if (!t) return;
+  if (t.status !== 'ok') { $('touchnote').textContent = t.message || 'Tally not available.'; $('touch').innerHTML = ''; return; }
+  $('touchset').innerHTML = 'Short strike: ' + ['0.2', '0.3', '0.4'].map((d) => `<button type="button" data-d="${d}" aria-pressed="${d === touchDelta}">${Math.round(100 * d)} delta</button>`).join('');
+  for (const b of $('touchset').querySelectorAll('button')) b.onclick = () => { touchDelta = b.dataset.d; renderTouch(); };
+  const cols = [['hold_n', 'Naked, hold'], ['stop_n', 'Naked, 2x stop'], ['hold_s', '100-pt spread, hold'], ['stop_s', 'Spread, 2x stop']];
+  const tot = Object.fromEntries(cols.map(([k]) => [k, 0]));
+  let n = 0, wins = 0;
+  const rows = [...t.days].reverse().map((d) => {
+    const sums = Object.fromEntries(cols.map(([k]) => [k, null]));
+    const desc = d.trades.map((x) => {
+      const v = x.v[touchDelta];
+      if (!v) return `${x.side} ${clock(x.time)}: no option prices`;
+      for (const [k] of cols) if (v[k] != null) sums[k] = (sums[k] || 0) + v[k];
+      if (!x.open) { n++; if (v.hold_n > 0) wins++; }
+      return `${x.side} ${clock(x.time)} at ${f2(x.level)} (${cpName(x.cp)} ${x.side === 'call' ? 'high' : 'low'}) \u00b7 SPX-equiv. strike ${Math.round(v.strike * 10.03)} \u00b7 credit $${v.credit_n}${x.open ? ' \u00b7 open' : ''}${v.stopped_n ? ' \u00b7 naked stopped' : ''}`;
+    });
+    if (d.complete) for (const [k] of cols) tot[k] += sums[k] || 0;
+    return `<tr><td>${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}</td><td class="tr">${desc.length ? desc.join('<br>') : '<span class="note">no touch</span>'}</td>${cols.map(([k]) => `<td>${d.trades.length ? money(sums[k]) : '\u2013'}</td>`).join('')}</tr>`;
+  });
+  $('touch').innerHTML = `<tr><th>Day</th><th style="text-align:left">Trades</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr>` + rows.join('') +
+    `<tr><th>Total</th><th style="text-align:left">${n} closed trade${n === 1 ? '' : 's'}${n ? `, ${wins} won (naked, hold)` : ''}</th>${cols.map(([k]) => `<th>${money(tot[k])}</th>`).join('')}</tr>`;
+  $('touchnote').innerHTML = 'Paper test, from the first live day. When SPY comes within $0.50 (about 5 SPX points) of the active forecast high it sells a 0DTE call, at the forecast low a put; at most one of each a day, no entries after 3:45 pm. A level only counts if price was more than $0.50 away when that forecast was made. ' +
+    'P/L is for one SPX-sized position, priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg). Spread: long option 100 SPX points ($10 SPY) further out. 2x stop: bought back when it costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
+    (window.TOUCH_BT ? `<br>${window.TOUCH_BT}` : '');
+}
+async function loadTouch() {
+  try { touch = await (await fetch('/api/touch')).json(); } catch (e) { touch = { status: 'error', message: `Could not load the tally: ${e}` }; }
+  renderTouch();
+}
+
 async function loadHist() {
   try {
     const r = await fetch('/api/history');
@@ -388,6 +429,7 @@ async function load() {
 }
 load();
 loadHist();
+loadTouch();
 </script>
 </body>
 </html>
