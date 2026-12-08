@@ -77,7 +77,7 @@
 
   <div class="chartwrap">
     <div class="views" id="views"></div>
-    <svg id="chart" viewBox="0 0 900 546" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
+    <svg id="chart" viewBox="0 0 900 710" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
     <div class="legend">
       <span><span class="sw" style="background:var(--path)"></span>SPY so far</span>
       <span><span class="sw" style="background:var(--up-soft)"></span>Up-day paths (25–75%, lighter 10–90%)</span>
@@ -113,10 +113,13 @@ function card(label, big, small) {
   return `<div class="card"><div class="label">${label}</div><div class="big">${big}</div><div class="small">${small}</div></div>`;
 }
 
+// '13:30' -> '1:30', '09:35' -> '9:35' (ET, 12-hour like the chart axis)
+const clock = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`; };
+
 function draw(d, f) {
   const svg = $('chart');
   const narrow = svg.parentElement.clientWidth < 600;
-  const W = narrow ? 520 : 900, H = narrow ? 598 : 546, L = 48, R = 10, T = 14, B = 34;
+  const W = narrow ? 520 : 900, H = narrow ? 777 : 710, L = 48, R = 10, T = 14, B = 34;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const tmin = 570, tmax = 960;
   const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
@@ -127,7 +130,8 @@ function draw(d, f) {
   const X = (m) => L + (m - tmin) / (tmax - tmin) * (W - L - R);
   const Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  let s = '';
+  let s = '', labels = '';
+  const halo = `stroke="${css('--panel')}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
   // grid + axes
   const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 5))); const nice = [1, 2, 5].map((k) => k * step).find((k) => (hi - lo) / k <= 7) || step * 10;
   for (let v = Math.ceil(lo / nice) * nice; v <= hi; v += nice) {
@@ -152,18 +156,21 @@ function draw(d, f) {
     const y1 = Y(f[k]['0.25']), y2 = Y(f[k]['0.75']);
     s += `<rect x="${W - R - 10}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${css('--accent')}" rx="2"/>`;
     s += `<line x1="${L}" x2="${W - R}" y1="${Y(f[k]['0.5'])}" y2="${Y(f[k]['0.5'])}" stroke="${css('--accent')}" stroke-dasharray="2 4"/>`;
-    s += `<text x="${W - R - 14}" y="${Y(f[k]['0.5']) + (lbl === 'high' ? -5 : 13)}" text-anchor="end" font-size="12" fill="${css('--accent')}">forecast ${lbl} ${f2(f[k]['0.5'])}</text>`;
+    // When the forecast equals the high/low already made by this checkpoint, it is the day's actual level, not a new target.
+    const made = lbl === 'high' ? f.high_so_far : f.low_so_far;
+    const name = made != null && Math.abs(f[k]['0.5'] - made) < 0.005 ? `day's ${lbl}` : `forecast ${lbl}`;
+    labels += `<text x="${W - R - 14}" y="${Y(f[k]['0.5']) + (lbl === 'high' ? -5 : 13)}" text-anchor="end" font-size="12" fill="${css('--accent')}" ${halo}>${name} ${f2(f[k]['0.5'])}</text>`;
   }
   // open line (or the 9:00 pre-market price before the open)
   const ref = f.open ?? f.price_at_checkpoint, refLab = f.open ? 'open' : '9:00 pre-market';
   s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
-  s += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}">${refLab} ${f2(ref)}</text>`;
+  labels += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}" ${halo}>${refLab} ${f2(ref)}</text>`;
   // faint 5-minute candles: wick = high to low, body = open to close
   const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);
   for (const b of bars) {
-    const cx = X(toMin(b.t) + 2.5), up = b.c >= b.o, col = css(up ? '--up' : '--down');
-    s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1" opacity=".35"/>`;
-    s += `<rect x="${cx - bw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${bw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}" opacity=".3"/>`;
+    const cx = X(toMin(b.t) + 5), up = b.c >= b.o, col = css(up ? '--up' : '--down');
+    s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1.2" opacity=".85"/>`;
+    s += `<rect x="${cx - bw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${bw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}" opacity=".75"/>`;
   }
   // path so far
   if (d.path_so_far.length) {
@@ -172,20 +179,20 @@ function draw(d, f) {
   }
   if (f.kind !== 'range') {
     const cpx = X(toMin(f.path_times[0]));
-    s += `<text x="${cpx + 4}" y="${T + 10}" font-size="12" fill="${css('--muted')}">${f.checkpoint} forecast</text>`;
+    const nearRight = cpx > W - R - 120;
+    labels += `<text x="${nearRight ? cpx - 4 : cpx + 4}" y="${T + 10}" text-anchor="${nearRight ? 'end' : 'start'}" font-size="12" fill="${css('--muted')}" ${halo}>${clock(f.checkpoint)} forecast</text>`;
     s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
   }
-  svg.innerHTML = s;
+  svg.innerHTML = s + labels;
 }
 
 let view = null; // a checkpoint time such as '09:35'; null = default for the state
-const hm = (t) => t.replace(/^0/, '');
 // Every forecast made for this session so far: 9:00 pre-open, 9:35, then each later checkpoint.
 function allForecasts(d) {
   const out = [];
   if (d.preopen_forecast) out.push(['09:00', '9:00 pre-open', d.preopen_forecast]);
   if (d.morning_forecast) out.push(['09:35', '9:35 open', d.morning_forecast]);
-  for (const f of d.intraday_forecasts || []) out.push([f.checkpoint, hm(f.checkpoint), f]);
+  for (const f of d.intraday_forecasts || []) out.push([f.checkpoint, clock(f.checkpoint), f]);
   return out;
 }
 function pick(d) {
@@ -230,7 +237,7 @@ function render(d) {
   $('status').textContent = d.preopen
     ? `Pre-open · forecast from the 9:00 ET pre-market price ${d.last_price ? f2(d.last_price) : ''} · intraday forecasts start at 9:35 ET`
     : live
-    ? `Live · forecast from the ${d.forecast.checkpoint || ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
+    ? `Live · forecast from the ${d.forecast.checkpoint ? clock(d.forecast.checkpoint) : ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
     : `Market closed · the ${d.session} session against its 9:35 ET forecast`;
   $('msg').innerHTML = '';
   if (d.status !== 'ok') { $('msg').innerHTML = `<div class="warn">${d.message || 'No forecast yet.'}</div>`; return; }
@@ -266,7 +273,7 @@ function render(d) {
     card('Range so far', `$${f2(hiNow - loNow)}`, `${f2(100 * (hiNow - loNow) / f.open)}% · ${Math.round(used)}% of the forecast used<br>as of ${d.last_bar_et} ET`) +
     card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(hiNow)} / ${f2(loNow)}`) +
     card('Move from here to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`);
-  $('upshare').innerHTML = `From ${f.checkpoint} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
+  $('upshare').innerHTML = `From ${clock(f.checkpoint)} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
   draw(d, pick(d).f); renderViews(d); renderScore(d);
   renderAcc(d);
   $('morning').innerHTML = '';
@@ -274,7 +281,7 @@ function render(d) {
 
 function renderAcc(d) {
   $('acc').innerHTML = '<tr><th>Checkpoint (ET)</th><th>Average miss</th><th>Simple rule miss</th><th>Band hit</th></tr>' +
-    d.model_info.checkpoints.map((c) => `<tr><td>${c.time}</td><td>±${Math.round(100 * (Math.exp(c.mae) - 1))}%</td><td>±${Math.round(100 * (Math.exp(c.base_mae) - 1))}%</td><td>${Math.round(100 * c.band_cover)}%</td></tr>`).join('');
+    d.model_info.checkpoints.map((c) => `<tr><td>${clock(c.time)}</td><td>±${Math.round(100 * (Math.exp(c.mae) - 1))}%</td><td>±${Math.round(100 * (Math.exp(c.base_mae) - 1))}%</td><td>${Math.round(100 * c.band_cover)}%</td></tr>`).join('');
   $('train').textContent = `Training: ${d.model_info.train}.`;
 }
 
