@@ -94,6 +94,11 @@
   </div>
   <p class="note" id="upshare"></p>
 
+  <h2>SPX 0DTE touch tally (paper)</h2>
+  <div class="views" id="touchset"></div>
+  <div class="tablewrap"><table id="touch"></table></div>
+  <p class="note" id="touchnote">Loading the tally…</p>
+
   <div id="morning"></div>
 
   <h2>Track record</h2>
@@ -102,11 +107,6 @@
   <p class="note" id="tracknote">Loading the track record…</p>
   <div class="tablewrap"><table id="trackdays"></table></div>
   <p class="note" id="trackmore"></p>
-
-  <h2>SPX 0DTE touch tally (paper)</h2>
-  <div class="views" id="touchset"></div>
-  <div class="tablewrap"><table id="touch"></table></div>
-  <p class="note" id="touchnote">Loading the tally…</p>
 
   <h2>How accurate it has been</h2>
   <div class="tablewrap"><table id="acc"></table></div>
@@ -389,7 +389,7 @@ function renderTouch() {
   });
   $('touch').innerHTML = `<tr><th>Day</th><th style="text-align:left">Trades</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr>` + rows.join('') +
     `<tr><th>Total</th><th style="text-align:left">${n} closed trade${n === 1 ? '' : 's'}${n ? `, ${wins} won (naked, hold)` : ''}</th>${cols.map(([k]) => `<th>${money(tot[k])}</th>`).join('')}</tr>`;
-  $('touchnote').innerHTML = 'Paper test, from the first live day. When SPY comes within $0.50 (about 5 SPX points) of the active forecast high it sells a 0DTE call, at the forecast low a put; at most one of each a day, no entries after 3:45 pm. A level only counts if price was more than $0.50 away when that forecast was made. ' +
+  $('touchnote').innerHTML = 'Paper test, from the first live day. Every forecast high and low made so far today stays live. When SPY comes within $0.50 (about 5 SPX points) of one it sells a 0DTE call at a high, a put at a low; at most one of each a day, no entries after 3:45 pm. A level counts only after price has been more than $0.50 away from it. ' +
     'P/L is for one SPX-sized position, priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg). Spread: long option 100 SPX points ($10 SPY) further out. 2x stop: bought back when it costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
     (window.TOUCH_BT ? `<br>${window.TOUCH_BT}` : '');
 }
