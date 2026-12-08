@@ -77,7 +77,7 @@
 
   <div class="chartwrap">
     <div class="views" id="views"></div>
-    <svg id="chart" viewBox="0 0 900 546" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
+    <svg id="chart" viewBox="0 0 900 710" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
     <div class="legend">
       <span><span class="sw" style="background:var(--path)"></span>SPY so far</span>
       <span><span class="sw" style="background:var(--up-soft)"></span>Up-day paths (25–75%, lighter 10–90%)</span>
@@ -116,7 +116,7 @@ function card(label, big, small) {
 function draw(d, f) {
   const svg = $('chart');
   const narrow = svg.parentElement.clientWidth < 600;
-  const W = narrow ? 520 : 900, H = narrow ? 598 : 546, L = 48, R = 10, T = 14, B = 34;
+  const W = narrow ? 520 : 900, H = narrow ? 777 : 710, L = 48, R = 10, T = 14, B = 34;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const tmin = 570, tmax = 960;
   const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
@@ -162,8 +162,8 @@ function draw(d, f) {
   const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);
   for (const b of bars) {
     const cx = X(toMin(b.t) + 2.5), up = b.c >= b.o, col = css(up ? '--up' : '--down');
-    s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1" opacity=".35"/>`;
-    s += `<rect x="${cx - bw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${bw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}" opacity=".3"/>`;
+    s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1.2" opacity=".65"/>`;
+    s += `<rect x="${cx - bw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${bw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}" opacity=".55"/>`;
   }
   // path so far
   if (d.path_so_far.length) {
