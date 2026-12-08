@@ -60,6 +60,11 @@
   .views button:disabled { opacity: .4; cursor: default; }
   @media (max-width: 600px) { #score .wide { display: none; } }
   td.ok { color: var(--up); } td.miss { color: var(--down); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+  button.link { font: inherit; font-size: 13px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
+  #viewing { margin-top: 8px; font-size: 13px; }
+  #trackdays td:first-child { white-space: nowrap; }
+  @media (max-width: 600px) { #trackdays .wide, #tracksum .wide { display: none; } }
 </style>
 </head>
 <body>
@@ -67,6 +72,7 @@
   <h1>SPY move forecast</h1>
   <p class="sub">How big today's high-to-low range is likely to be, and how up days and down days have typically traveled from here.</p>
   <div class="status"><span class="dot" id="dot"></span><span id="status">Loading…</span></div>
+  <div id="viewing"></div>
   <div id="msg"></div>
 
   <div class="grid" id="cards"></div>
@@ -88,6 +94,13 @@
   <p class="note" id="upshare"></p>
 
   <div id="morning"></div>
+
+  <h2>Track record</h2>
+  <div class="views" id="trackset"></div>
+  <div class="tablewrap"><table id="tracksum"></table></div>
+  <p class="note" id="tracknote">Loading the track record…</p>
+  <div class="tablewrap"><table id="trackdays"></table></div>
+  <p class="note" id="trackmore"></p>
 
   <h2>How accurate it has been</h2>
   <div class="tablewrap"><table id="acc"></table></div>
@@ -239,6 +252,8 @@ function render(d) {
     ? `Pre-open · forecast from the 9:00 ET pre-market price ${d.last_price ? f2(d.last_price) : ''} · intraday forecasts start at 9:35 ET`
     : live
     ? `Live · forecast from the ${d.forecast.checkpoint ? clock(d.forecast.checkpoint) : ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
+    : d.replay_date
+    ? `Past day · ${shortDate(d.session)} against its 9:35 ET forecast${d.model_live ? '' : ' · replay: this day was in the model\u2019s training data'}`
     : `Market closed · the ${d.session} session against its 9:35 ET forecast`;
   $('msg').innerHTML = '';
   if (d.status !== 'ok') { $('msg').innerHTML = `<div class="warn">${d.message || 'No forecast yet.'}</div>`; return; }
@@ -286,9 +301,81 @@ function renderAcc(d) {
   $('train').textContent = `Training: ${d.model_info.train}.`;
 }
 
-async function load() {
+// ---- Track record: every completed session since the model went live (plus replays), rebuilt by /api/history.
+let viewDate = null, hist = null, histSet = null, histAll = false;
+const CPS = ['09:00', '09:35', '10:00', '11:00', '12:00', '13:30', '14:30', '15:30'];
+const shortDate = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+const cpName = (cp) => (cp === '09:00' ? '9:00 pre-open' : cp === '09:35' ? '9:35 open' : clock(cp));
+const inBand = (d, f) => { const a = d.high - d.low; return a >= f.p10 - 0.005 && a <= f.p90 + 0.005; };
+const sgn = (x) => `${x >= 0 ? '+' : '\u2212'}$${f2(Math.abs(x))}`;
+const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+
+function renderHist() {
+  const h = hist;
+  if (!h) return;
+  if (h.status !== 'ok') { $('tracknote').textContent = h.message || 'Track record not available.'; return; }
+  const liveDays = h.days.filter((d) => d.live);
+  if (!histSet) histSet = liveDays.length ? 'live' : 'all';
+  const set = histSet === 'live' ? liveDays : h.days;
+  $('trackset').innerHTML = 'Days: ' + [['live', `Live since ${shortDate(h.live_from)} (${liveDays.length})`], ['all', `Last ${h.days.length} sessions incl. replays`]]
+    .map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${k === histSet}">${l}</button>`).join('');
+  for (const b of $('trackset').querySelectorAll('button')) b.onclick = () => { histSet = b.dataset.k; renderHist(); };
+
+  $('tracksum').innerHTML = '<tr><th>Forecast</th><th>Days</th><th>Average miss</th><th>Band hit</th><th class="wide">High miss</th><th class="wide">Low miss</th></tr>' +
+    CPS.map((cp) => {
+      const xs = set.map((d) => [d, d.f.find((x) => x.t === cp)]).filter(([, f]) => f);
+      if (!xs.length) return '';
+      const miss = Math.exp(mean(xs.map(([d, f]) => Math.abs(Math.log((d.high - d.low) / f.p50))))) - 1;
+      const band = xs.filter(([d, f]) => inBand(d, f)).length / xs.length;
+      return `<tr><td>${cpName(cp)}</td><td>${xs.length}</td><td>\u00b1${Math.round(100 * miss)}%</td><td>${Math.round(100 * band)}%</td>` +
+        `<td class="wide">$${f2(mean(xs.map(([d, f]) => Math.abs(f.hi - d.high))))}</td><td class="wide">$${f2(mean(xs.map(([d, f]) => Math.abs(f.lo - d.low))))}</td></tr>`;
+    }).join('');
+  $('tracknote').textContent = (histSet === 'live'
+    ? `Forecasts from the live model, every session since ${shortDate(h.live_from)}, rebuilt from the price data. Same measures as the backtest table below (there: about \u00b136% miss and 80% band hit at the open). With only a few days these numbers swing a lot.`
+    : `Includes replays of days before ${shortDate(h.live_from)} with the first live model. Its training data runs to 4 Dec 2026, so the replayed days were part of its training and flatter it; only the live days are a fair test.`) +
+    ' High and low miss: average distance of the forecast high and low (median) from the actual high and low.';
+
+  const rows = [...set].reverse();
+  const shown = histAll ? rows : rows.slice(0, 15);
+  $('trackdays').innerHTML = '<tr><th>Day</th><th>Actual range</th><th>9:00 forecast</th><th>9:35 forecast</th><th class="wide">9:00 high / low vs actual</th><th class="wide">Actual high / low</th><th></th></tr>' +
+    shown.map((d) => {
+      const a = d.high - d.low;
+      const cell = (cp) => {
+        const f = d.f.find((x) => x.t === cp);
+        if (!f) return '<td>\u2013</td>';
+        const p = 100 * (a / f.p50 - 1);
+        return `<td class="${inBand(d, f) ? 'ok' : 'miss'}">$${f2(f.p50)} (${p >= 0 ? '+' : ''}${Math.round(p)}%)</td>`;
+      };
+      const f9 = d.f.find((x) => x.t === '09:00');
+      return `<tr><td>${shortDate(d.date)}${d.live ? '' : '<span class="tag">replay</span>'}</td><td>$${f2(a)}</td>${cell('09:00')}${cell('09:35')}` +
+        `<td class="wide">${f9 ? `${sgn(f9.hi - d.high)} / ${sgn(f9.lo - d.low)}` : '\u2013'}</td><td class="wide">${f2(d.high)} / ${f2(d.low)}</td>` +
+        `<td><button type="button" class="link" data-d="${d.date}">Chart</button></td></tr>`;
+    }).join('');
+  for (const b of $('trackdays').querySelectorAll('button')) b.onclick = () => { viewDate = b.dataset.d; view = null; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  $('trackmore').innerHTML = (rows.length > 15 ? `<button type="button" class="link" id="trackall">${histAll ? 'Show the last 15 days' : `Show all ${rows.length} days`}</button> \u00b7 ` : '') +
+    'Green: the actual range landed inside that forecast\u2019s 80% band; red: outside. The % is the actual range against the forecast. High / low vs actual: forecast minus actual.';
+  if ($('trackall')) $('trackall').onclick = () => { histAll = !histAll; renderHist(); };
+}
+
+async function loadHist() {
   try {
-    const r = await fetch('/api/forecast', { cache: 'no-store' });
+    const r = await fetch('/api/history');
+    hist = await r.json();
+  } catch (e) {
+    hist = { status: 'error', message: `Could not load the track record: ${e}` };
+  }
+  renderHist();
+}
+
+function renderViewing() {
+  $('viewing').innerHTML = viewDate ? `Showing ${shortDate(viewDate)} \u00b7 <button type="button" class="link" id="backtoday">Back to today</button>` : '';
+  if ($('backtoday')) $('backtoday').onclick = () => { viewDate = null; view = null; load(); };
+}
+
+async function load() {
+  renderViewing();
+  try {
+    const r = await fetch(viewDate ? `/api/forecast?date=${viewDate}` : '/api/forecast', { cache: 'no-store' });
     const d = await r.json();
     if (d.status === 'error') { $('status').textContent = 'Error'; $('msg').innerHTML = `<div class="warn">${d.message}</div>`; return; }
     render(d);
@@ -300,6 +387,7 @@ async function load() {
   }
 }
 load();
+loadHist();
 </script>
 </body>
 </html>
