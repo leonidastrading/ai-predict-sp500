@@ -69,7 +69,8 @@ export default async function handler(req, res) {
     for (const date of dates) {
       if (!dayCache.has(date)) {
         const s = new Date(`${date}T06:00:00-05:00`);
-        const tb = (await bars({ timeframe: '1Min', start: s.toISOString(), end: new Date(s.getTime() + 12 * 3600e3).toISOString(), feed: 'sip' }, headers))
+        const end = new Date(Math.min(s.getTime() + 12 * 3600e3, now.getTime() - 16 * 60e3));
+        const tb = (await bars({ timeframe: '1Min', start: s.toISOString(), end: end.toISOString(), feed: 'sip' }, headers))
           .filter((b) => b.date === date && regular(b)).map((b) => ({ t: b.hm, o: b.o, h: b.h, l: b.l, c: b.c }));
         if (!tb.length) continue;
         dayCache.set(date, await runDay(date, sum, tb, tb[tb.length - 1].c, headers, 16 * 60));

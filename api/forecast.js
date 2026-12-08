@@ -62,7 +62,7 @@ export default async function handler(req, res) {
     };
     const replay = async (session) => {
       const s = new Date(`${session}T06:00:00-05:00`); // covers 9:30-16:00 ET in both EST and EDT
-      return (await bars({ timeframe: '1Min', start: s.toISOString(), end: new Date(s.getTime() + 12 * 3600e3).toISOString(), feed: 'sip' }, headers))
+      return (await bars({ timeframe: '1Min', start: s.toISOString(), end: new Date(Math.min(s.getTime() + 12 * 3600e3, now.getTime() - 16 * 60e3)).toISOString(), feed: 'sip' }, headers))
         .filter((b) => b.date === session && regular(b));
     };
 
