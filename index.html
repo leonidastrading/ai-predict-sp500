@@ -136,7 +136,12 @@ function card(label, big, small) {
 // '13:30' -> '1:30', '09:35' -> '9:35' (ET, 12-hour like the chart axis)
 const clock = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`; };
 
-function draw(d, f) {
+// Colours for the forecast level lines, one per checkpoint (fixed, so a forecast keeps its colour).
+const LVL_COL = { '09:00': '#d9822b', '09:35': 'var(--accent)', '10:00': '#b45fd1', '11:00': '#22a6b3', '12:00': '#d4508a', '13:30': '#7a9e2e', '14:30': '#c9a227', '15:30': '#6b7fd6' };
+// f: the forecast whose up/down bands are drawn (null = none); sel: every selected forecast [[key, f], ...] whose
+// high/low levels are drawn as lines starting at the time the forecast was made.
+function draw(d, f, sel) {
+  sel = sel || (f ? [[f.checkpoint, f]] : []);
   const svg = $('chart');
   const narrow = svg.parentElement.clientWidth < 600;
   const W = narrow ? 520 : 900, H = narrow ? 777 : 710, L = 48, R = 10, T = 14, B = 34;
@@ -144,8 +149,13 @@ function draw(d, f) {
   const tmin = 570, tmax = 960;
   const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
   const bars = d.bars5 || [];
-  const ys = [...d.path_so_far.map((p) => p.c), ...bars.map((b) => b.h), ...bars.map((b) => b.l), f.projected_high['0.9'], f.projected_low['0.9']];
-  for (const fan of [f.path_up, f.path_down]) for (const q of ['0.1', '0.9']) ys.push(...fan[q]);
+  const ys = [...d.path_so_far.map((p) => p.c), ...bars.map((b) => b.h), ...bars.map((b) => b.l)];
+  for (const [, g] of sel) ys.push(g.projected_high['0.5'], g.projected_low['0.5']);
+  if (f) {
+    ys.push(f.projected_high['0.9'], f.projected_low['0.9']);
+    for (const fan of [f.path_up, f.path_down]) for (const q of ['0.1', '0.9']) ys.push(...fan[q]);
+  }
+  if (!ys.length) ys.push(d.last_price || 0);
   let lo = Math.min(...ys), hi = Math.max(...ys); const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
   const X = (m) => L + (m - tmin) / (tmax - tmin) * (W - L - R);
   const Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
@@ -161,30 +171,47 @@ function draw(d, f) {
   for (const [lab, m] of (narrow ? [['9:30', 570], ['12:00', 720], ['3:00', 900]] : [['9:30', 570], ['11:00', 660], ['12:30', 750], ['2:00', 840], ['3:30', 930]])) {
     s += `<text x="${X(m)}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${css('--muted')}">${lab}</text>`;
   }
-  const xs = f.path_times.map(toMin);
+  const xs = f ? f.path_times.map(toMin) : [];
   const band = (fan, a, b, fill) => {
     const top = xs.map((m, i) => `${X(m)},${Y(fan[b][i])}`).join(' ');
     const bot = xs.map((m, i) => `${X(m)},${Y(fan[a][i])}`).reverse().join(' ');
     return `<polygon points="${top} ${bot}" fill="${fill}"/>`;
   };
   const line = (fan, q, col) => `<polyline points="${xs.map((m, i) => `${X(m)},${Y(fan[q][i])}`).join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="5 4"/>`;
-  s += band(f.path_down, '0.1', '0.9', css('--down-softer')) + band(f.path_down, '0.25', '0.75', css('--down-soft'));
-  s += band(f.path_up, '0.1', '0.9', css('--up-softer')) + band(f.path_up, '0.25', '0.75', css('--up-soft'));
-  s += line(f.path_up, '0.5', css('--up')) + line(f.path_down, '0.5', css('--down'));
-  // forecast high/low zone
-  for (const [k, lbl] of [['projected_high', 'high'], ['projected_low', 'low']]) {
-    const y1 = Y(f[k]['0.25']), y2 = Y(f[k]['0.75']);
-    s += `<rect x="${W - R - 10}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${css('--accent')}" rx="2"/>`;
-    s += `<line x1="${L}" x2="${W - R}" y1="${Y(f[k]['0.5'])}" y2="${Y(f[k]['0.5'])}" stroke="${css('--accent')}" stroke-dasharray="2 4"/>`;
-    // When the forecast equals the high/low already made by this checkpoint, it is the day's actual level, not a new target.
-    const made = lbl === 'high' ? f.high_so_far : f.low_so_far;
-    const name = made != null && Math.abs(f[k]['0.5'] - made) < 0.005 ? `day's ${lbl}` : `forecast ${lbl}`;
-    labels += `<text x="${W - R - 14}" y="${Y(f[k]['0.5']) + (lbl === 'high' ? -5 : 13)}" text-anchor="end" font-size="12" fill="${css('--accent')}" ${halo}>${name} ${f2(f[k]['0.5'])}</text>`;
+  if (f) {
+    s += band(f.path_down, '0.1', '0.9', css('--down-softer')) + band(f.path_down, '0.25', '0.75', css('--down-soft'));
+    s += band(f.path_up, '0.1', '0.9', css('--up-softer')) + band(f.path_up, '0.25', '0.75', css('--up-soft'));
+    s += line(f.path_up, '0.5', css('--up')) + line(f.path_down, '0.5', css('--down'));
+    // high/low zone (25-75%) for the band forecast
+    for (const k of ['projected_high', 'projected_low']) {
+      const y1 = Y(f[k]['0.25']), y2 = Y(f[k]['0.75']);
+      s += `<rect x="${W - R - 10}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${LVL_COL[f.checkpoint] || css('--accent')}" opacity=".8" rx="2"/>`;
+    }
+  }
+  // high/low level lines of every selected forecast, from the time it was made to the close
+  const one = sel.length === 1;
+  for (const [key, g] of sel) {
+    const col = LVL_COL[key] || css('--accent');
+    const x0 = key === '09:00' ? X(570) : X(toMin(key));
+    for (const [k, lbl] of [['projected_high', 'high'], ['projected_low', 'low']]) {
+      const v = g[k]['0.5'], y = Y(v);
+      s += `<line x1="${x0}" x2="${W - R - 12}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="1.4" stroke-dasharray="3 3"/>`;
+      s += `<circle cx="${x0}" cy="${y}" r="2.5" fill="${col}"/>`;
+      // When the forecast equals the high/low already made by this checkpoint, it is the day's actual level, not a new target.
+      const made = lbl === 'high' ? g.high_so_far : g.low_so_far;
+      const what = made != null && Math.abs(v - made) < 0.005 ? `day's ${lbl}` : `${one ? 'forecast ' : ''}${lbl}`;
+      const name = one ? `${what} ${f2(v)}` : `${clock(key)} ${what} ${f2(v)}`;
+      const nearRight = x0 > W - R - 150;
+      labels += `<text x="${one ? W - R - 14 : nearRight ? W - R - 14 : x0 + 4}" y="${y + (lbl === 'high' ? -5 : 13)}" text-anchor="${one || nearRight ? 'end' : 'start'}" font-size="12" fill="${col}" ${halo}>${name}</text>`;
+    }
   }
   // open line (or the 9:00 pre-market price before the open)
-  const ref = f.open ?? f.price_at_checkpoint, refLab = f.open ? 'open' : '9:00 pre-market';
-  s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
-  labels += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}" ${halo}>${refLab} ${f2(ref)}</text>`;
+  const r0 = f || (sel[0] && sel[0][1]);
+  const ref = r0 ? (r0.open ?? r0.price_at_checkpoint) : null, refLab = r0 && r0.open ? 'open' : '9:00 pre-market';
+  if (ref != null) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
+    labels += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}" ${halo}>${refLab} ${f2(ref)}</text>`;
+  }
   // faint 5-minute candles: wick = high to low, body = open to close
   const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);
   for (const b of bars) {
@@ -197,7 +224,7 @@ function draw(d, f) {
     const pts = d.path_so_far.map((p) => `${X(toMin(p.t))},${Y(p.c)}`).join(' ');
     s += `<polyline points="${pts}" fill="none" stroke="${css('--path')}" stroke-width="2.2"/>`;
   }
-  if (f.kind !== 'range') {
+  if (f && f.kind !== 'range') {
     const cpx = X(toMin(f.path_times[0]));
     const nearRight = cpx > W - R - 120;
     labels += `<text x="${nearRight ? cpx - 4 : cpx + 4}" y="${T + 10}" text-anchor="${nearRight ? 'end' : 'start'}" font-size="12" fill="${css('--muted')}" ${halo}>${clock(f.checkpoint)} forecast</text>`;
@@ -206,7 +233,7 @@ function draw(d, f) {
   svg.innerHTML = s + labels;
 }
 
-let view = null; // a checkpoint time such as '09:35'; null = default for the state
+let view = null; // selected checkpoints, e.g. ['09:00', '11:00'] (last = bands); null = default for the state
 // Every forecast made for this session so far: 9:00 pre-open, 9:35, then each later checkpoint.
 function allForecasts(d) {
   const out = [];
@@ -218,15 +245,24 @@ function allForecasts(d) {
 function pick(d) {
   const all = allForecasts(d);
   const dflt = d.review ? '09:35' : d.forecast.checkpoint;
-  let hit = all.find(([k]) => k === (view || dflt)) || all.find(([k]) => k === dflt);
-  return hit ? { v: hit[0], f: hit[2] } : { v: dflt, f: d.forecast };
+  const keys = (view || [dflt]).filter((k) => all.some(([x]) => x === k));
+  if (!view && !keys.length && all.length) keys.push(all[all.length - 1][0]);
+  const sel = keys.map((k) => { const hit = all.find(([x]) => x === k); return [k, hit[2]]; });
+  const last = sel[sel.length - 1];
+  return { keys, sel, f: last ? last[1] : null, v: last ? last[0] : null };
 }
+function drawSel(d) { const p = pick(d); draw(d, p.f, p.sel); }
 function renderViews(d) {
-  const { v } = pick(d);
+  const { keys } = pick(d);
   const all = allForecasts(d);
   $('views').innerHTML = all.length < 2 ? '' : 'Show on chart: ' + all.map(([k, lab]) =>
-    `<button type="button" data-v="${k}" aria-pressed="${k === v}">${lab}</button>`).join('');
-  for (const b of $('views').querySelectorAll('button')) b.onclick = () => { view = b.dataset.v; draw(d, pick(d).f); renderViews(d); };
+    `<button type="button" data-v="${k}" aria-pressed="${keys.includes(k)}" style="${keys.includes(k) ? `box-shadow: inset 0 -3px 0 ${LVL_COL[k] || 'var(--accent)'}` : ''}">${lab}</button>`).join('') +
+    '<span style="margin-left:4px">Tap to add or remove; bands follow the last one picked.</span>';
+  for (const b of $('views').querySelectorAll('button')) b.onclick = () => {
+    const cur = pick(d).keys, k = b.dataset.v;
+    view = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    drawSel(d); renderViews(d);
+  };
 }
 function renderScore(d) {
   const rows = allForecasts(d).map(([, lab, f]) => [lab, f]);
@@ -277,7 +313,7 @@ function render(d) {
       card('Forecast vs actual high / low', `${f2(d.session_high)} / ${f2(d.session_low)}`, `forecast zone ${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}<br>90% outer ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}`) +
       card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}$${f2(Math.abs(closeMove))}`, `forecast typical ±$${f2(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}`);
     $('upshare').innerHTML = `Bands are the up-day and down-day paths from the forecast picked above (9:35 unless you choose another); the solid line and faint 5-minute candles are what SPY actually did.`;
-    draw(d, pick(d).f); renderViews(d); renderScore(d);
+    drawSel(d); renderViews(d); renderScore(d);
     $('morning').innerHTML = '';
     renderAcc(d); return;
   }
@@ -296,7 +332,7 @@ function render(d) {
     card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(hiNow)} / ${f2(loNow)}`) +
     card('Move from here to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`);
   $('upshare').innerHTML = `From ${clock(f.checkpoint)} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
-  draw(d, pick(d).f); renderViews(d); renderScore(d);
+  drawSel(d); renderViews(d); renderScore(d);
   renderAcc(d);
   $('morning').innerHTML = '';
 }
@@ -372,25 +408,25 @@ function renderTouch() {
   if (t.status !== 'ok') { $('touchnote').textContent = t.message || 'Tally not available.'; $('touch').innerHTML = ''; return; }
   $('touchset').innerHTML = 'Short strike: ' + ['0.2', '0.3', '0.4'].map((d) => `<button type="button" data-d="${d}" aria-pressed="${d === touchDelta}">${Math.round(100 * d)} delta</button>`).join('');
   for (const b of $('touchset').querySelectorAll('button')) b.onclick = () => { touchDelta = b.dataset.d; renderTouch(); };
-  const cols = [['hold_n', 'Naked, hold'], ['stop_n', 'Naked, 2x stop'], ['hold_s', '100-pt spread, hold'], ['stop_s', 'Spread, 2x stop']];
-  const tot = Object.fromEntries(cols.map(([k]) => [k, 0]));
   let n = 0, wins = 0;
-  const rows = [...t.days].reverse().map((d) => {
-    const sums = Object.fromEntries(cols.map(([k]) => [k, null]));
-    const desc = d.trades.map((x) => {
+  const tot = { hold_s: 0, stop_s: 0 };
+  const rows = [];
+  for (const d of [...t.days].reverse()) {
+    if (!d.trades.length) { rows.push(`<tr><td>${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}</td><td class="tr"><span class="note">no touch</span></td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); continue; }
+    d.trades.forEach((x, i) => {
       const v = x.v[touchDelta];
-      if (!v) return `${x.side} ${clock(x.time)}: no option prices`;
-      for (const [k] of cols) if (v[k] != null) sums[k] = (sums[k] || 0) + v[k];
-      if (!x.open) { n++; if (v.hold_n > 0) wins++; }
-      return `${x.side} ${clock(x.time)} at ${f2(x.level)} (${cpName(x.cp)} ${x.side === 'call' ? 'high' : 'low'}) \u00b7 SPX-equiv. strike ${Math.round(v.strike * 10.03)} \u00b7 credit $${v.credit_n}${x.open ? ' \u00b7 open' : ''}${v.stopped_n ? ' \u00b7 naked stopped' : ''}`;
+      const day = i === 0 ? `${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}` : '';
+      if (!v || v.hold_s == null) { rows.push(`<tr><td>${day}</td><td class="tr">${x.side} ${clock(x.time)}: no option prices</td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); return; }
+      if (d.complete) { tot.hold_s += v.hold_s; tot.stop_s += v.stop_s; n++; if (v.hold_s > 0) wins++; }
+      const k = Math.round(v.strike * 10.03 / 5) * 5, kw = x.side === 'call' ? k + 100 : k - 100;
+      rows.push(`<tr><td>${day}</td><td class="tr"><span class="${x.side === 'call' ? 'down' : 'up'}">${x.side}</span> ${clock(x.time)} at ${f2(x.level)} (${cpName(x.cp)} ${x.side === 'call' ? 'high' : 'low'})${x.open ? '<span class="tag">open</span>' : ''}</td>` +
+        `<td>${x.side === 'call' ? `${k}/${kw}` : `${k}/${kw}`}</td><td>$${v.credit_s.toLocaleString('en-US')}</td><td>${money(v.hold_s)}</td><td>${money(v.stop_s)}${v.stopped_s ? '<span class="tag">stopped</span>' : ''}</td></tr>`);
     });
-    if (d.complete) for (const [k] of cols) tot[k] += sums[k] || 0;
-    return `<tr><td>${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}</td><td class="tr">${desc.length ? desc.join('<br>') : '<span class="note">no touch</span>'}</td>${cols.map(([k]) => `<td>${d.trades.length ? money(sums[k]) : '\u2013'}</td>`).join('')}</tr>`;
-  });
-  $('touch').innerHTML = `<tr><th>Day</th><th style="text-align:left">Trades</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr>` + rows.join('') +
-    `<tr><th>Total</th><th style="text-align:left">${n} closed trade${n === 1 ? '' : 's'}${n ? `, ${wins} won (naked, hold)` : ''}</th>${cols.map(([k]) => `<th>${money(tot[k])}</th>`).join('')}</tr>`;
+  }
+  $('touch').innerHTML = '<tr><th>Day</th><th style="text-align:left">Trade</th><th>SPX-equiv. strikes</th><th>Credit</th><th>Hold to close</th><th>2x stop</th></tr>' + rows.join('') +
+    `<tr><th>Total</th><th style="text-align:left">${n} closed trade${n === 1 ? '' : 's'}${n ? `, ${wins} won (hold)` : ''}</th><th></th><th></th><th>${money(tot.hold_s)}</th><th>${money(tot.stop_s)}</th></tr>`;
   $('touchnote').innerHTML = 'Paper test, from the first live day. Every forecast high and low made so far today stays live. When SPY comes within $0.50 (about 5 SPX points) of one it sells a 0DTE call at a high, a put at a low; at most one of each a day, no entries after 3:45 pm. A level counts only after price has been more than $0.50 away from it. ' +
-    'P/L is for one SPX-sized position, priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg). Spread: long option 100 SPX points ($10 SPY) further out. 2x stop: bought back when it costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
+    'Each trade is a 100-point credit spread (short strike at the chosen delta, long 100 SPX points further out), one SPX-sized position priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg); strikes shown as SPX equivalents (SPY \u00d7 10.03), approximate. 2x stop: bought back when the spread costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
     (window.TOUCH_BT ? `<br>${window.TOUCH_BT}` : '');
 }
 async function loadTouch() {
