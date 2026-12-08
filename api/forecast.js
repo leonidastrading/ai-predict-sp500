@@ -137,6 +137,12 @@ export default async function handler(req, res) {
     const fc = forecast(model, days, today, Math.min(evalMin, 16 * 60));
     const morning = tb.length ? forecast(model, days, today, toMin('09:35')) : { status: 'waiting' };
     const pre9 = forecast(model, days, today, toMin('09:00'));
+    // Every later checkpoint (10:00 ... 15:30) that has been reached, so the page can show them all day and after the close.
+    const lastMin = tb.length ? toMin(tb[tb.length - 1].t) + 1 : 0;
+    const intraday = model.models
+      .filter((m) => m.kind === 'extension' && m.time !== '09:35' && toMin(m.time) <= lastMin)
+      .map((m) => forecast(model, days, today, toMin(m.time)))
+      .filter((f) => f.status === 'ok');
 
     // 5-minute path so far for the chart.
     const path = [];
@@ -144,6 +150,14 @@ export default async function handler(req, res) {
     if (tb.length) {
       path.push({ t: '09:30', c: tb[0].o });
       for (const b of tb) { const end = toMin(b.t) + 1; if (end % 5 === 0) path.push({ t: hhmm(end), c: b.c }); }
+    }
+    // 5-minute OHLC bars (labelled by bar start) for the faint candles on the chart.
+    const bars5 = [];
+    for (const b of tb) {
+      const st = hhmm(Math.floor(toMin(b.t) / 5) * 5);
+      const last = bars5[bars5.length - 1];
+      if (last && last.t === st) { last.h = Math.max(last.h, b.h); last.l = Math.min(last.l, b.l); last.c = b.c; }
+      else bars5.push({ t: st, o: b.o, h: b.h, l: b.l, c: b.c });
     }
     const lastBar = tb.length ? tb[tb.length - 1] : null;
     // After the close (or on a day with no session) show the session against its 9:35 forecast.
@@ -165,10 +179,12 @@ export default async function handler(req, res) {
       session_complete: Boolean(lastBar && toMin(lastBar.t) >= 959),
       spx_per_spy: SPX_PER_SPY,
       path_so_far: path,
+      bars5,
       forecast: shown,
       // Full 9:35 and 9:00 forecasts so the page can show how the open forecasts are doing all day.
       morning_forecast: morning.status === 'ok' ? morning : null,
       preopen_forecast: pre9.status === 'ok' ? pre9 : null,
+      intraday_forecasts: intraday,
       model_info: { train: model.train, checkpoints: model.models.map((m) => ({ time: m.time, ...m.test })) },
     });
   } catch (e) {
