@@ -96,6 +96,7 @@
   <h2>About</h2>
   <ul class="note">
     <li>Model: median and 10%/90% quantile regressions on the range so far, the move so far, the opening gap, the last 1, 5 and 22 days' ranges, 22-day volatility, Monday, Friday and monthly-expiry Friday. Up to 12:00 it also uses the overnight action to 9:00 ET: the range from yesterday's close through after-hours and pre-market, and pre-market volume against its 20-day norm. A neural net and gradient boosting were tested and did not beat it.</li>
+    <li>Forecast high and low (from 9:35): the forecast range is split between a new high and a new low according to where the price sits in the range so far. Near the low, most of the extra range goes below; near the high, above. Where the forecast equals the level already made, the chart labels it the day's high or low: no new extreme is expected there.</li>
     <li>Pre-open forecast: made from the 9:00 ET pre-market price and shown from about 9:16 ET (the free data feed runs 15 minutes behind) until the 9:35 forecast replaces it.</li>
     <li id="train"></li>
     <li>Live data: Alpaca (SPY, consolidated tape including pre-market and after-hours up to 16 minutes ago, plus IEX for the latest minutes). SPX points are SPY × 10.03, approximate. There is no VIX input.</li>
