@@ -1,6 +1,7 @@
 {
   "functions": {
-    "api/forecast.js": { "includeFiles": "{model.json,lib/**}", "maxDuration": 20 }
+    "api/forecast.js": { "includeFiles": "{model.json,lib/**}", "maxDuration": 20 },
+    "api/history.js": { "includeFiles": "{model.json,lib/**}", "maxDuration": 30 }
   },
   "headers": [
     { "source": "/api/(.*)", "headers": [{ "key": "Cache-Control", "value": "s-maxage=30, stale-while-revalidate=30" }] }
