@@ -3,7 +3,7 @@
 import { forecast, toMin } from '../lib/model.js';
 import { etParts, bars, regular, summarise, complete, preFromSummary } from '../lib/alpaca.js';
 import { modelFor, LIVE_FROM } from '../lib/versions.js';
-import { findEntries, priceEntry, occ } from '../lib/touch.js';
+import { findEntries, priceEntry, occ, findBreaks, priceBreak, BREAKS } from '../lib/touch.js';
 
 const OPT = 'https://data.alpaca.markets/v1beta1/options/bars';
 let dayCache = new Map(); // completed days: date -> result
@@ -49,7 +49,17 @@ async function runDay(date, sum, tb, closeSpy, headers, nowMin) {
     const ob = await optionBars(syms, date, headers);
     trades.push(priceEntry(date, e, ob, closeSpy, nowMin));
   }
-  return { date, levels: levels.map((x) => ({ t: x.t, hi: Math.round(x.hi * 100) / 100, lo: Math.round(x.lo * 100) / 100 })), trades, complete: closeSpy != null };
+  // Break trades: credit spreads in the direction of a forecast-level break (lib/touch.js BREAKS).
+  const breaks = [];
+  for (const e of findBreaks(levels, tb)) {
+    const call = BREAKS.find((r) => r.id === e.rule).call;
+    const base = call ? Math.ceil(e.spy) : Math.floor(e.spy);
+    const syms = [];
+    for (let i = 0; i <= 26; i++) syms.push(occ(date, call, call ? base + i : base - i));
+    const ob = await optionBars(syms, date, headers);
+    breaks.push(priceBreak(date, e, ob, closeSpy, nowMin));
+  }
+  return { date, levels: levels.map((x) => ({ t: x.t, hi: Math.round(x.hi * 100) / 100, lo: Math.round(x.lo * 100) / 100 })), trades, breaks, complete: closeSpy != null };
 }
 
 export default async function handler(req, res) {
@@ -89,7 +99,7 @@ export default async function handler(req, res) {
       if (tb.length && nowEt.date >= LIVE_FROM) out.push(await runDay(nowEt.date, sum, tb, null, headers, nowMin));
     }
     res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
-    res.status(200).json({ status: 'ok', live_from: LIVE_FROM, as_of_et: `${nowEt.date} ${nowEt.hm}`, days: out });
+    res.status(200).json({ status: 'ok', live_from: LIVE_FROM, break_rules: BREAKS.map((r) => ({ id: r.id, name: r.name })), as_of_et: `${nowEt.date} ${nowEt.hm}`, days: out });
   } catch (e) {
     res.status(502).json({ status: 'error', message: String(e.message || e) });
   }
