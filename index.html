@@ -196,6 +196,7 @@ function draw(d, f, sel) {
   }
   // high/low level lines of every selected forecast, from the time it was made to the close
   const one = sel.length === 1;
+  const lvl = [];   // level labels, placed after the loop so they do not sit on top of each other
   for (const [key, g] of sel) {
     const col = LVL_COL[key] || css('--accent');
     const x0 = key === '09:00' ? X(570) : X(toMin(key));
@@ -206,10 +207,29 @@ function draw(d, f, sel) {
       // When the forecast equals the high/low already made by this checkpoint, it is the day's actual level, not a new target.
       const made = lbl === 'high' ? g.high_so_far : g.low_so_far;
       const what = made != null && Math.abs(v - made) < 0.005 ? `day's ${lbl}` : `${one ? 'forecast ' : ''}${lbl}`;
-      const name = one ? `${what} ${f2(v)}` : `${clock(key)} ${what} ${f2(v)}`;
-      const nearRight = x0 > W - R - 150;
-      labels += `<text x="${one ? W - R - 14 : nearRight ? W - R - 14 : x0 + 4}" y="${y + (lbl === 'high' ? -5 : 13)}" text-anchor="${one || nearRight ? 'end' : 'start'}" font-size="12" fill="${col}" ${halo}>${name}</text>`;
+      // Several forecasts at the same level (usually the day's high or low, unchanged) share one label.
+      const same = lvl.find((o) => o.what === what && o.v === f2(v));
+      if (same) { same.plus = true; continue; }
+      lvl.push({ key, what, v: f2(v), x0, y, up: lbl === 'high', col });
     }
+  }
+  const boxes = [];
+  const hit = (b) => boxes.some((o) => b.x1 < o.x2 + 4 && b.x2 > o.x1 - 4 && b.y1 < o.y2 && b.y2 > o.y1);
+  for (const o of lvl) {
+    const name = one ? `${o.what} ${o.v}` : `${o.plus ? 'from ' : ''}${clock(o.key)} ${o.what} ${o.v}`;
+    const w = name.length * 6.7;
+    const end = one || o.x0 + 4 + w > W - R - 14;
+    const x = end ? W - R - 14 : o.x0 + 4;
+    // first choice: above the line for a high, below for a low; then the other side; then further away
+    const tries = o.up ? [-5, 13, -18, 26, -31, 39] : [13, -5, 26, -18, 39, -31];
+    let b = null;
+    for (const dy of tries) {
+      const yy = Math.min(H - B - 2, Math.max(T + 11, o.y + dy));
+      b = { x1: end ? x - w : x, x2: end ? x : x + w, y1: yy - 11, y2: yy + 3, yy };
+      if (!hit(b)) break;
+    }
+    boxes.push(b);
+    labels += `<text x="${x}" y="${b.yy}" text-anchor="${end ? 'end' : 'start'}" font-size="12" fill="${o.col}" ${halo}>${name}</text>`;
   }
   // open line (or the 9:00 pre-market price before the open)
   const r0 = f || (sel[0] && sel[0][1]);
@@ -453,7 +473,8 @@ function renderBreaks() {
       if (!x.priced) { rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab}: no option prices</td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); return; }
       if (!x.open) { tot[x.rule] = (tot[x.rule] || 0) + x.pnl; cnt[x.rule] = (cnt[x.rule] || 0) + 1; if (x.pnl > 0) won[x.rule] = (won[x.rule] || 0) + 1; }
       const k = Math.round(x.strike * 10.03 / 5) * 5, kw = x.rule === 'low935' ? k + 100 : k - 100;
-      const how = { stopped: `stopped ${clock(x.exit_time)}`, target: `50% target ${clock(x.exit_time)}`, expired: 'held to close', open: 'open' }[x.exit_how];
+      const at = x.exit_time ? ` ${clock(x.exit_time)}` : '';
+      const how = { stopped: `stopped${at}`, target: `50% target${at}`, expired: 'held to close', open: 'open' }[x.exit_how];
       rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab} \u00b7 ${clock(x.time)}</td><td>${k}/${kw}</td><td>$${x.credit.toLocaleString('en-US')}</td><td>${how}</td><td>${money(x.pnl)}</td></tr>`);
     });
   }
