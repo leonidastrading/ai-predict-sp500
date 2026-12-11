@@ -240,10 +240,9 @@ function draw(d, f, sel) {
   }
   // open line (or the 9:00 pre-market price before the open)
   const r0 = f || (sel[0] && sel[0][1]);
-  const ref = r0 ? (r0.open ?? r0.price_at_checkpoint) : null, refLab = r0 && r0.open ? 'open' : '9:00 pre-market';
+  const ref = r0 ? (r0.open ?? r0.price_at_checkpoint) : null;   // faint line only: a label here sat on top of the first candles
   if (ref != null) {
     s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
-    labels += `<text x="${L + 4}" y="${Y(ref) - 4}" font-size="12" fill="${css('--muted')}" ${halo}>${refLab} ${f2(ref)}</text>`;
   }
   // faint 5-minute candles: wick = high to low, body = open to close
   const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);
