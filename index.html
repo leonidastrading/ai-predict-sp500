@@ -222,10 +222,13 @@ function draw(d, f, sel) {
   for (const o of lvl) {
     const name = one ? `${o.what} ${o.v}` : `${o.plus ? 'from ' : ''}${clock(o.key)} ${o.what} ${o.v}`;
     const w = name.length * 6.7;
-    const end = one || o.x0 + 4 + w > W - R - 14;
-    const x = end ? W - R - 14 : o.x0 + 4;
+    // A late forecast has no room to the right of its dot (the bands and the zone bar are there): put the label to the left of the dot.
+    const late = o.x0 + 4 + w > W - R - 14;
+    const end = one || late;
+    const x = late ? o.x0 - 7 : one ? W - R - 14 : o.x0 + 4;
     // first choice: above the line for a high, below for a low; then the other side; then further away
-    const tries = o.up ? [-5, 13, -18, 26, -31, 39] : [13, -5, 26, -18, 39, -31];
+    const side = o.up ? [-5, 13, -18, 26, -31, 39] : [13, -5, 26, -18, 39, -31];
+    const tries = late ? [4, ...side] : side;   // beside the dot, level with its line
     let b = null;
     for (const dy of tries) {
       const yy = Math.min(H - B - 2, Math.max(T + 11, o.y + dy));
