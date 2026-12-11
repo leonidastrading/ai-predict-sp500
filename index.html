@@ -134,6 +134,10 @@
 const $ = (id) => document.getElementById(id);
 const f2 = (x) => x.toFixed(2), f1 = (x) => x.toFixed(1);
 let timer = null;
+// Settings that survive a refresh (this browser only). Storage can be blocked, so every access is guarded.
+const SET_KEY = 'spyfc.settings.v1';
+const saved = (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })();
+const keep = (k, v) => { saved[k] = v; try { localStorage.setItem(SET_KEY, JSON.stringify(saved)); } catch (e) { /* not stored */ } };
 
 function card(label, big, small) {
   return `<div class="card"><div class="label">${label}</div><div class="big">${big}</div><div class="small">${small}</div></div>`;
@@ -257,9 +261,50 @@ function draw(d, f, sel) {
     s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
   }
   svg.innerHTML = s + labels;
+  xhScale = { W, H, L, R, T, B, tmin, tmax, lo, hi, k: d.spx_per_spy || null, bg: css('--ink'), fg: css('--bg') };
+  drawXh();
 }
 
-let view = null; // selected checkpoints, e.g. ['09:00', '11:00'] (last = bands); null = default for the state
+// Crosshair: follows the mouse (or a finger) over the chart and reads off the time, the SPY price and the SPX equivalent.
+let xhScale = null, xhPos = null;
+function drawXh() {
+  const svg = $('chart'), old = svg.querySelector('#xh');
+  if (old) old.remove();
+  const c = xhScale;
+  if (!c || !xhPos) return;
+  const x = Math.min(c.W - c.R, Math.max(c.L, xhPos.x)), y = Math.min(c.H - c.B, Math.max(c.T, xhPos.y));
+  const m = Math.round(c.tmin + (x - c.L) / (c.W - c.L - c.R) * (c.tmax - c.tmin));
+  const v = c.hi - (y - c.T) / (c.H - c.T - c.B) * (c.hi - c.lo);
+  const hh = Math.floor(m / 60), time = `${((hh + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')}`;
+  const price = f2(v), spx = c.k ? `SPX ${Math.round(v * c.k).toLocaleString('en-US')}` : '';
+  const tag = (tx, ty, text, anchor) => {
+    const w = text.length * 6.9 + 10, x0 = anchor === 'end' ? tx - w : anchor === 'middle' ? tx - w / 2 : tx;
+    const xx = Math.min(c.W - w - 1, Math.max(1, x0));
+    return `<rect x="${xx}" y="${ty - 9}" width="${w}" height="18" rx="3" fill="${c.bg}"/><text x="${xx + w / 2}" y="${ty + 4}" text-anchor="middle" font-size="12" fill="${c.fg}">${text}</text>`;
+  };
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  g.setAttribute('id', 'xh'); g.setAttribute('pointer-events', 'none');
+  g.innerHTML = `<line x1="${x}" x2="${x}" y1="${c.T}" y2="${c.H - c.B}" stroke="${c.bg}" stroke-width="1" opacity=".55"/>` +
+    `<line x1="${c.L}" x2="${c.W - c.R}" y1="${y}" y2="${y}" stroke="${c.bg}" stroke-width="1" opacity=".55"/>` +
+    tag(c.L - 2, y, price, 'end') + tag(x, c.H - c.B + 11, time, 'middle') + (spx ? tag(c.W - c.R, y, spx, 'end') : '');
+  svg.appendChild(g);
+}
+(() => {
+  const svg = $('chart');
+  const at = (e) => {
+    const m = svg.getScreenCTM();
+    if (!m) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    xhPos = { x: p.x, y: p.y }; drawXh();
+  };
+  svg.style.touchAction = 'pan-y'; svg.style.cursor = 'crosshair';
+  svg.addEventListener('pointermove', at);
+  svg.addEventListener('pointerdown', at);
+  // The mouse leaving clears it; after a touch it stays so the reading can be seen with the finger lifted.
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { xhPos = null; drawXh(); } });
+})();
+
+let view = Array.isArray(saved.view) ? saved.view : null; // selected checkpoints, e.g. ['09:00', '11:00'] (last = bands); null = default for the state
 // Every forecast made for this session so far: 9:00 pre-open, 9:35, then each later checkpoint.
 function allForecasts(d) {
   const out = [];
@@ -272,7 +317,7 @@ function pick(d) {
   const all = allForecasts(d);
   const dflt = d.review ? '09:35' : d.forecast.checkpoint;
   const keys = (view || [dflt]).filter((k) => all.some(([x]) => x === k));
-  if (!view && !keys.length && all.length) keys.push(all[all.length - 1][0]);
+  if (!keys.length && all.length && !(view && !view.length)) keys.push(all[all.length - 1][0]);   // none of the picked ones exist yet today
   const sel = keys.map((k) => { const hit = all.find(([x]) => x === k); return [k, hit[2]]; });
   const last = sel[sel.length - 1];
   return { keys, sel, f: last ? last[1] : null, v: last ? last[0] : null };
@@ -285,8 +330,10 @@ function renderViews(d) {
     `<button type="button" data-v="${k}" aria-pressed="${keys.includes(k)}" style="${keys.includes(k) ? `box-shadow: inset 0 -3px 0 ${LVL_COL[k] || 'var(--accent)'}` : ''}">${lab}</button>`).join('') +
     '<span style="margin-left:4px">Tap to add or remove; bands follow the last one picked.</span>';
   for (const b of $('views').querySelectorAll('button')) b.onclick = () => {
-    const cur = pick(d).keys, k = b.dataset.v;
-    view = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    // A remembered pick may include forecasts not made yet today; keep those so they appear when they are.
+    const cur = pick(d).keys, k = b.dataset.v, later = (view || []).filter((x) => !cur.includes(x) && x !== k);
+    view = cur.includes(k) ? [...later, ...cur.filter((x) => x !== k)] : [...later, ...cur, k];
+    keep('view', view);
     drawSel(d); renderViews(d);
   };
 }
@@ -370,7 +417,7 @@ function renderAcc(d) {
 }
 
 // ---- Track record: every completed session since the model went live (plus replays), rebuilt by /api/history.
-let viewDate = null, hist = null, histSet = null, histAll = false;
+let viewDate = null, hist = null, histSet = saved.histSet || null, histAll = !!saved.histAll;
 const CPS = ['09:00', '09:35', '10:00', '11:00', '12:00', '13:30', '14:30', '15:30'];
 const shortDate = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 const cpName = (cp) => (cp === '09:00' ? '9:00 pre-open' : cp === '09:35' ? '9:35 open' : clock(cp));
@@ -387,7 +434,7 @@ function renderHist() {
   const set = histSet === 'live' ? liveDays : h.days;
   $('trackset').innerHTML = 'Days: ' + [['live', `Live since ${shortDate(h.live_from)} (${liveDays.length})`], ['all', `Last ${h.days.length} sessions incl. replays`]]
     .map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${k === histSet}">${l}</button>`).join('');
-  for (const b of $('trackset').querySelectorAll('button')) b.onclick = () => { histSet = b.dataset.k; renderHist(); };
+  for (const b of $('trackset').querySelectorAll('button')) b.onclick = () => { histSet = b.dataset.k; keep('histSet', histSet); renderHist(); };
 
   $('tracksum').innerHTML = '<tr><th>Forecast</th><th>Days</th><th>Average miss</th><th>Band hit</th><th class="wide">High miss</th><th class="wide">Low miss</th></tr>' +
     CPS.map((cp) => {
@@ -419,23 +466,23 @@ function renderHist() {
         `<td class="wide">${f9 ? `${sgn(f9.hi - d.high)} / ${sgn(f9.lo - d.low)}` : '\u2013'}</td><td class="wide">${f2(d.high)} / ${f2(d.low)}</td>` +
         `<td><button type="button" class="link" data-d="${d.date}">Chart</button></td></tr>`;
     }).join('');
-  for (const b of $('trackdays').querySelectorAll('button')) b.onclick = () => { viewDate = b.dataset.d; view = null; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  for (const b of $('trackdays').querySelectorAll('button')) b.onclick = () => { viewDate = b.dataset.d; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   $('trackmore').innerHTML = (rows.length > 15 ? `<button type="button" class="link" id="trackall">${histAll ? 'Show the last 15 days' : `Show all ${rows.length} days`}</button> \u00b7 ` : '') +
     'Green: the actual range landed inside that forecast\u2019s 80% band; red: outside. The % is the actual range against the forecast. High / low vs actual: forecast minus actual.';
-  if ($('trackall')) $('trackall').onclick = () => { histAll = !histAll; renderHist(); };
+  if ($('trackall')) $('trackall').onclick = () => { histAll = !histAll; keep('histAll', histAll); renderHist(); };
 }
 
 // Backtest of the same rules on real SPXW 0DTE bid/ask, Jan 2024 - 4 Dec 2026 (QuantConnect, out-of-sample levels).
 window.TOUCH_BT = '<b>Backtest (real SPX 0DTE prices, Jan 2024 \u2013 4 Dec 2026, about 1,120 trades):</b> no reliable edge. Per trade, 20 delta \u2212$4 held / \u2212$16 stopped, 30 delta +$1 / \u2212$3, 40 delta \u2212$3 / +$16, against credits of about $360\u2013$900; drawdowns about $27,000\u2013$48,000 per contract, and every version lost money in 2025. Calls at the forecast high did better than puts at the low (30 delta held: +$19,100 vs \u2212$17,900).';
 // ---- SPX 0DTE touch tally: sell a call when SPY reaches the forecast high, a put at the forecast low (paper, /api/touch).
-let touch = null, touchDelta = '0.3';
+let touch = null, touchDelta = ['0.2', '0.3', '0.4'].includes(saved.touchDelta) ? saved.touchDelta : '0.3';
 const money = (x) => (x == null ? '\u2013' : `<span class="${x > 0 ? 'up' : x < 0 ? 'down' : ''}">${x < 0 ? '\u2212' : ''}$${Math.abs(Math.round(x)).toLocaleString('en-US')}</span>`);
 function renderTouch() {
   const t = touch;
   if (!t) return;
   if (t.status !== 'ok') { $('touchnote').textContent = t.message || 'Tally not available.'; $('touch').innerHTML = ''; return; }
   $('touchset').innerHTML = 'Short strike: ' + ['0.2', '0.3', '0.4'].map((d) => `<button type="button" data-d="${d}" aria-pressed="${d === touchDelta}">${Math.round(100 * d)} delta</button>`).join('');
-  for (const b of $('touchset').querySelectorAll('button')) b.onclick = () => { touchDelta = b.dataset.d; renderTouch(); };
+  for (const b of $('touchset').querySelectorAll('button')) b.onclick = () => { touchDelta = b.dataset.d; keep('touchDelta', touchDelta); renderTouch(); };
   let n = 0, wins = 0;
   const tot = { hold_s: 0, stop_s: 0 };
   const rows = [];
@@ -504,7 +551,7 @@ async function loadHist() {
 
 function renderViewing() {
   $('viewing').innerHTML = viewDate ? `Showing ${shortDate(viewDate)} \u00b7 <button type="button" class="link" id="backtoday">Back to today</button>` : '';
-  if ($('backtoday')) $('backtoday').onclick = () => { viewDate = null; view = null; load(); };
+  if ($('backtoday')) $('backtoday').onclick = () => { viewDate = null; load(); };
 }
 
 async function load() {
