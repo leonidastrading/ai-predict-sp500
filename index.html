@@ -374,7 +374,10 @@ function renderScore(d) {
 }
 
 function render(d) {
-  lastD = d; K = d.spx_per_spy || 10.03; renderUnit(d);
+  const kNew = d.spx_per_spy || 10.03, redo = kNew !== K;
+  lastD = d; K = kNew; renderUnit(d);
+  // the paper tables may have been drawn before the ratio arrived (fallback 10.03): redraw them with the measured one
+  if (redo) { renderTouch(); renderBreaks(); }
   const live = !d.review;
   $('dot').className = 'dot' + (live ? ' live' : '');
   $('status').textContent = d.preopen
