@@ -77,6 +77,7 @@
   <div id="viewing"></div>
   <div id="msg"></div>
 
+  <div class="views" id="unitset"></div>
   <div class="grid" id="cards"></div>
 
 
@@ -124,7 +125,7 @@
     <li>Forecast high and low (from 9:35): the forecast range is split between a new high and a new low according to where the price sits in the range so far. Near the low, most of the extra range goes below; near the high, above. Where the forecast equals the level already made, the chart labels it the day's high or low: no new extreme is expected there.</li>
     <li>Pre-open forecast: made from the 9:00 ET pre-market price and shown from about 9:16 ET (the free data feed runs 15 minutes behind) until the 9:35 forecast replaces it.</li>
     <li id="train"></li>
-    <li>Live data: Alpaca (SPY, consolidated tape including pre-market and after-hours up to 16 minutes ago, plus IEX for the latest minutes). SPX points are SPY × 10.03, approximate. There is no VIX input.</li>
+    <li>Live data: Alpaca (SPY, consolidated tape including pre-market and after-hours up to 16 minutes ago, plus IEX for the latest minutes). <span id="ratio">SPX points are SPY × the SPX/SPY ratio from the prior session's closes</span>. There is no VIX input.</li>
     <li>The up and down bands are not two forecasts of direction. They show where prices have usually gone on days that finished above or below the current price; the share of each is printed under the chart.</li>
     <li>After about 2:30 pm the 10–90% band is too narrow (it held 60–69% of test days).</li>
     <li>Backtest-based statistics, not a recommendation and not investment advice.</li>
@@ -138,6 +139,14 @@ let timer = null;
 const SET_KEY = 'spyfc.settings.v1';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })();
 const keep = (k, v) => { saved[k] = v; try { localStorage.setItem(SET_KEY, JSON.stringify(saved)); } catch (e) { /* not stored */ } };
+// Prices can be shown as SPY dollars or as SPX points. K = SPX points per SPY dollar, measured by the server from the
+// prior session's closes (SPX close / SPY close); 10.03 only until the first response arrives or if that lookup fails.
+let K = 10.03, unit = saved.unit === 'spx' ? 'spx' : 'spy', lastD = null;
+const isSpx = () => unit === 'spx';
+const pts = (v) => Math.round(v * K).toLocaleString('en-US');
+const px = (v) => (isSpx() ? pts(v) : f2(v));                       // a price level
+const amt = (v) => (isSpx() ? `${pts(v)} pts` : `$${f2(v)}`);        // a distance (range, move)
+const alt = (v, pm = '') => (isSpx() ? `${pm}$${f2(v)} on SPY` : `about ${pm}${pts(v)} SPX pts`);   // the same distance in the other unit
 
 function card(label, big, small) {
   return `<div class="card"><div class="label">${label}</div><div class="big">${big}</div><div class="small">${small}</div></div>`;
@@ -173,10 +182,12 @@ function draw(d, f, sel) {
   let s = '', labels = '';
   const halo = `stroke="${css('--panel')}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
   // grid + axes
-  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 5))); const nice = [1, 2, 5].map((k) => k * step).find((k) => (hi - lo) / k <= 7) || step * 10;
-  for (let v = Math.ceil(lo / nice) * nice; v <= hi; v += nice) {
+  const kk = isSpx() ? K : 1;   // grid lines at round numbers of the unit shown
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) * kk / 5))); const nice = [1, 2, 5].map((k) => k * step).find((k) => (hi - lo) * kk / k <= 7) || step * 10;
+  for (let u = Math.ceil(lo * kk / nice) * nice; u <= hi * kk; u += nice) {
+    const v = u / kk;
     s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('--line')}"/>`;
-    s += `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="${css('--muted')}">${v.toFixed(nice < 1 ? 1 : 0)}</text>`;
+    s += `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="${css('--muted')}">${isSpx() ? Math.round(u).toLocaleString('en-US') : u.toFixed(nice < 1 ? 1 : 0)}</text>`;
   }
   for (const [lab, m] of (narrow ? [['9:30', 570], ['12:00', 720], ['3:00', 900]] : [['9:30', 570], ['11:00', 660], ['12:30', 750], ['2:00', 840], ['3:30', 930]])) {
     s += `<text x="${X(m)}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${css('--muted')}">${lab}</text>`;
@@ -212,9 +223,9 @@ function draw(d, f, sel) {
       const made = lbl === 'high' ? g.high_so_far : g.low_so_far;
       const what = made != null && Math.abs(v - made) < 0.005 ? `day's ${lbl}` : `${one ? 'forecast ' : ''}${lbl}`;
       // Several forecasts at the same level (usually the day's high or low, unchanged) share one label.
-      const same = lvl.find((o) => o.what === what && o.v === f2(v));
+      const same = lvl.find((o) => o.what === what && o.v === px(v));
       if (same) { same.plus = true; continue; }
-      lvl.push({ key, what, v: f2(v), x0, y, up: lbl === 'high', col });
+      lvl.push({ key, what, v: px(v), x0, y, up: lbl === 'high', col });
     }
   }
   const boxes = [];
@@ -263,11 +274,11 @@ function draw(d, f, sel) {
     s += `<line x1="${cpx}" x2="${cpx}" y1="${T}" y2="${H - B}" stroke="${css('--muted')}" stroke-dasharray="3 3"/>`;
   }
   svg.innerHTML = s + labels;
-  xhScale = { W, H, L, R, T, B, tmin, tmax, lo, hi, k: d.spx_per_spy || null, bg: css('--ink'), fg: css('--bg') };
+  xhScale = { W, H, L, R, T, B, tmin, tmax, lo, hi, k: K, bg: css('--ink'), fg: css('--bg') };
   drawXh();
 }
 
-// Crosshair: follows the mouse (or a finger) over the chart and reads off the time, the SPY price and the SPX equivalent.
+// Crosshair: follows the mouse (or a finger) over the chart and reads off the time and the price in both units (the chosen one on the left).
 let xhScale = null, xhPos = null;
 function drawXh() {
   const svg = $('chart'), old = svg.querySelector('#xh');
@@ -278,7 +289,7 @@ function drawXh() {
   const m = Math.round(c.tmin + (x - c.L) / (c.W - c.L - c.R) * (c.tmax - c.tmin));
   const v = c.hi - (y - c.T) / (c.H - c.T - c.B) * (c.hi - c.lo);
   const hh = Math.floor(m / 60), time = `${((hh + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')}`;
-  const price = f2(v), spx = c.k ? `SPX ${Math.round(v * c.k).toLocaleString('en-US')}` : '';
+  const price = px(v), spx = isSpx() ? `SPY ${f2(v)}` : `SPX ${pts(v)}`;
   const tag = (tx, ty, text, anchor) => {
     const w = text.length * 6.9 + 10, x0 = anchor === 'end' ? tx - w : anchor === 'middle' ? tx - w / 2 : tx;
     const xx = Math.min(c.W - w - 1, Math.max(1, x0));
@@ -355,7 +366,7 @@ function renderScore(d) {
     rows.map(([lab, f]) => {
       const [txt, cls] = verdict(f);
       const pct = 100 * (act / f.range_usd.p50 - 1);
-      return `<tr><td>${lab}</td><td>$${f2(f.range_usd.p50)}</td><td class="wide">$${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}</td><td>$${f2(act)}</td><td>${pct >= 0 ? '+' : ''}${Math.round(pct)}%</td><td class="${cls}">${txt}</td><td class="wide">${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}</td><td class="wide">${f2(d.session_high)} / ${f2(d.session_low)}</td></tr>`;
+      return `<tr><td>${lab}</td><td>${amt(f.range_usd.p50)}</td><td class="wide">${amt(f.range_usd.p10)}–${amt(f.range_usd.p90)}</td><td>${amt(act)}</td><td>${pct >= 0 ? '+' : ''}${Math.round(pct)}%</td><td class="${cls}">${txt}</td><td class="wide">${px(f.projected_high['0.5'])} / ${px(f.projected_low['0.5'])}</td><td class="wide">${px(d.session_high)} / ${px(d.session_low)}</td></tr>`;
     }).join('');
   $('scorenote').textContent = done
     ? 'Final. The band is the 10–90% range; about 8 days in 10 should land inside it.'
@@ -363,18 +374,19 @@ function renderScore(d) {
 }
 
 function render(d) {
+  lastD = d; K = d.spx_per_spy || 10.03; renderUnit(d);
   const live = !d.review;
   $('dot').className = 'dot' + (live ? ' live' : '');
   $('status').textContent = d.preopen
-    ? `Pre-open · forecast from the 9:00 ET pre-market price ${d.last_price ? f2(d.last_price) : ''} · intraday forecasts start at 9:35 ET`
+    ? `Pre-open · forecast from the 9:00 ET pre-market price ${d.last_price ? px(d.last_price) : ''} · intraday forecasts start at 9:35 ET`
     : live
-    ? `Live · forecast from the ${d.forecast.checkpoint ? clock(d.forecast.checkpoint) : ''} ET checkpoint · last SPY ${f2(d.last_price)} at ${d.last_bar_et} ET`
+    ? `Live · forecast from the ${d.forecast.checkpoint ? clock(d.forecast.checkpoint) : ''} ET checkpoint · last ${isSpx() ? 'SPX about' : 'SPY'} ${px(d.last_price)} at ${d.last_bar_et} ET`
     : d.replay_date
     ? `Past day · ${shortDate(d.session)} against its 9:35 ET forecast${d.model_live ? '' : ' · replay: this day was in the model\u2019s training data'}`
     : `Market closed · the ${d.session} session against its 9:35 ET forecast`;
   $('msg').innerHTML = '';
   if (d.status !== 'ok') { $('msg').innerHTML = `<div class="warn">${d.message || 'No forecast yet.'}</div>`; return; }
-  const f = d.forecast, k = d.spx_per_spy;
+  const f = d.forecast;
   // Live high/low of the session (every minute), not frozen at the checkpoint.
   const hiNow = d.session_high ?? f.high_so_far, loNow = d.session_low ?? f.low_so_far;
   const used = 100 * (hiNow - loNow) / f.range_usd.p50;
@@ -383,10 +395,10 @@ function render(d) {
     const inside = actual >= f.range_usd.p10 && actual <= f.range_usd.p90;
     const closeMove = d.last_price - f.price_at_checkpoint;
     $('cards').innerHTML =
-      card('9:35 forecast range', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
-      card('Actual range', `$${f2(actual)}`, `${f2(100 * actual / f.open)}% · ${inside ? 'inside' : 'outside'} the band<br>${actual >= f.range_usd.p50 ? '+' : ''}${f1(100 * (actual / f.range_usd.p50 - 1))}% vs the forecast`) +
-      card('Forecast vs actual high / low', `${f2(d.session_high)} / ${f2(d.session_low)}`, `forecast zone ${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}<br>90% outer ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}`) +
-      card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}$${f2(Math.abs(closeMove))}`, `forecast typical ±$${f2(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}`);
+      card('9:35 forecast range', `${amt(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · ${alt(f.range_usd.p50)}<br>80% band ${amt(f.range_usd.p10)}–${amt(f.range_usd.p90)}`) +
+      card('Actual range', `${amt(actual)}`, `${f2(100 * actual / f.open)}% · ${inside ? 'inside' : 'outside'} the band<br>${actual >= f.range_usd.p50 ? '+' : ''}${f1(100 * (actual / f.range_usd.p50 - 1))}% vs the forecast`) +
+      card('Forecast vs actual high / low', `${px(d.session_high)} / ${px(d.session_low)}`, `forecast zone ${px(f.projected_high['0.5'])} / ${px(f.projected_low['0.5'])}<br>90% outer ${px(f.projected_high['0.9'])} / ${px(f.projected_low['0.9'])}`) +
+      card('9:35 to close', `${closeMove >= 0 ? '+' : '−'}${amt(Math.abs(closeMove))}`, `forecast typical ±${amt(f.close_move_usd['0.5'])}, 1 day in 10 beyond ±${amt(f.close_move_usd['0.9'])}`);
     $('upshare').innerHTML = `Bands are the up-day and down-day paths from the forecast picked above (9:35 unless you choose another); the solid line and faint 5-minute candles are what SPY actually did.`;
     drawSel(d); renderViews(d); renderScore(d);
     $('morning').innerHTML = '';
@@ -394,22 +406,37 @@ function render(d) {
   }
   if (f.kind === 'range') {
     $('cards').innerHTML =
-      card('Pre-open forecast day range', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
-      card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>from the 9:00 price ${f2(f.price_at_checkpoint)}`) +
-      card('9:00 price to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`) +
+      card('Pre-open forecast day range', `${amt(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · ${alt(f.range_usd.p50)}<br>80% band ${amt(f.range_usd.p10)}–${amt(f.range_usd.p90)}`) +
+      card('Forecast high / low zone', `${px(f.projected_high['0.5'])} / ${px(f.projected_low['0.5'])}`, `90% outer: ${px(f.projected_high['0.9'])} / ${px(f.projected_low['0.9'])}<br>from the 9:00 price ${px(f.price_at_checkpoint)}`) +
+      card('9:00 price to the close', `±${amt(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±${amt(f.close_move_usd['0.9'])}<br>${alt(f.close_move_usd['0.5'], '±')}`) +
       card('Overnight inputs', `${f2(100 * (Math.exp(f.features.on9) - 1e-4))}%`, `overnight range vs yesterday's close<br>pre-market volume ${f1(Math.exp(f.features.vr9))}× its 20-day norm`);
     $('upshare').innerHTML = `From the 9:00 pre-market price, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above it and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The first point of each band is the 9:30 open.`;
     draw(d, f); $('views').innerHTML = ''; renderScore(d); renderAcc(d); $('morning').innerHTML = ''; return;
   }
   $('cards').innerHTML =
-    card('Forecast day range (high to low)', `$${f2(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · about ${Math.round(f.range_usd.p50 * k)} SPX pts<br>80% band $${f2(f.range_usd.p10)}–$${f2(f.range_usd.p90)}`) +
-    card('Range so far', `$${f2(hiNow - loNow)}`, `${f2(100 * (hiNow - loNow) / f.open)}% · ${Math.round(used)}% of the forecast used<br>as of ${d.last_bar_et} ET`) +
-    card('Forecast high / low zone', `${f2(f.projected_high['0.5'])} / ${f2(f.projected_low['0.5'])}`, `90% outer: ${f2(f.projected_high['0.9'])} / ${f2(f.projected_low['0.9'])}<br>so far ${f2(hiNow)} / ${f2(loNow)}`) +
-    card('Move from here to the close', `±$${f2(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±$${f2(f.close_move_usd['0.9'])}<br>about ±${Math.round(f.close_move_usd['0.5'] * k)} SPX pts`);
+    card('Forecast day range (high to low)', `${amt(f.range_usd.p50)}`, `${f2(f.range_pct.p50)}% · ${alt(f.range_usd.p50)}<br>80% band ${amt(f.range_usd.p10)}–${amt(f.range_usd.p90)}`) +
+    card('Range so far', `${amt(hiNow - loNow)}`, `${f2(100 * (hiNow - loNow) / f.open)}% · ${Math.round(used)}% of the forecast used<br>as of ${d.last_bar_et} ET`) +
+    card('Forecast high / low zone', `${px(f.projected_high['0.5'])} / ${px(f.projected_low['0.5'])}`, `90% outer: ${px(f.projected_high['0.9'])} / ${px(f.projected_low['0.9'])}<br>so far ${px(hiNow)} / ${px(loNow)}`) +
+    card('Move from here to the close', `±${amt(f.close_move_usd['0.5'])}`, `typical (median) · 1 day in 10 beyond ±${amt(f.close_move_usd['0.9'])}<br>${alt(f.close_move_usd['0.5'], '±')}`);
   $('upshare').innerHTML = `From ${clock(f.checkpoint)} ET, <span class="up">${Math.round(100 * f.up_share)}%</span> of past days closed above the price at that time and <span class="down">${Math.round(100 * (1 - f.up_share))}%</span> below. The bands are sized to today's forecast range.`;
   drawSel(d); renderViews(d); renderScore(d);
   renderAcc(d);
   $('morning').innerHTML = '';
+}
+
+// SPY $ / SPX points switch (remembered). Changes the cards, the chart, the forecast table, the track record and the paper-trade levels.
+function renderUnit(d) {
+  const how = d.spx_ratio_source === 'close' && d.spx_ratio_date
+    ? `SPX = SPY \u00d7 ${K.toFixed(4)}, from ${shortDate(d.spx_ratio_date)}\u2019s closes`
+    : `SPX = SPY \u00d7 ${K.toFixed(2)}, a fixed estimate (the SPX close could not be fetched)`;
+  $('unitset').innerHTML = 'Prices in: ' + [['spy', 'SPY $'], ['spx', 'SPX points']]
+    .map(([u, l]) => `<button type="button" data-u="${u}" aria-pressed="${u === unit}">${l}</button>`).join('') + `<span style="margin-left:4px">${how}</span>`;
+  for (const b of $('unitset').querySelectorAll('button')) b.onclick = () => {
+    unit = b.dataset.u; keep('unit', unit);
+    if (lastD) render(lastD);
+    renderTouch(); renderBreaks(); renderHist();
+  };
+  if ($('ratio')) $('ratio').textContent = `${how}. The model runs on SPY; SPX levels are a conversion`;
 }
 
 function renderAcc(d) {
@@ -424,7 +451,7 @@ const CPS = ['09:00', '09:35', '10:00', '11:00', '12:00', '13:30', '14:30', '15:
 const shortDate = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 const cpName = (cp) => (cp === '09:00' ? '9:00 pre-open' : cp === '09:35' ? '9:35 open' : clock(cp));
 const inBand = (d, f) => { const a = d.high - d.low; return a >= f.p10 - 0.005 && a <= f.p90 + 0.005; };
-const sgn = (x) => `${x >= 0 ? '+' : '\u2212'}$${f2(Math.abs(x))}`;
+const sgn = (x) => `${x >= 0 ? '+' : '\u2212'}${amt(Math.abs(x))}`;
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 
 function renderHist() {
@@ -445,7 +472,7 @@ function renderHist() {
       const miss = Math.exp(mean(xs.map(([d, f]) => Math.abs(Math.log((d.high - d.low) / f.p50))))) - 1;
       const band = xs.filter(([d, f]) => inBand(d, f)).length / xs.length;
       return `<tr><td>${cpName(cp)}</td><td>${xs.length}</td><td>\u00b1${Math.round(100 * miss)}%</td><td>${Math.round(100 * band)}%</td>` +
-        `<td class="wide">$${f2(mean(xs.map(([d, f]) => Math.abs(f.hi - d.high))))}</td><td class="wide">$${f2(mean(xs.map(([d, f]) => Math.abs(f.lo - d.low))))}</td></tr>`;
+        `<td class="wide">${amt(mean(xs.map(([d, f]) => Math.abs(f.hi - d.high))))}</td><td class="wide">${amt(mean(xs.map(([d, f]) => Math.abs(f.lo - d.low))))}</td></tr>`;
     }).join('');
   $('tracknote').textContent = (histSet === 'live'
     ? `Forecasts from the live model, every session since ${shortDate(h.live_from)}, rebuilt from the price data. Same measures as the backtest table below (there: about \u00b136% miss and 80% band hit at the open). With only a few days these numbers swing a lot.`
@@ -461,11 +488,11 @@ function renderHist() {
         const f = d.f.find((x) => x.t === cp);
         if (!f) return '<td>\u2013</td>';
         const p = 100 * (a / f.p50 - 1);
-        return `<td class="${inBand(d, f) ? 'ok' : 'miss'}">$${f2(f.p50)} (${p >= 0 ? '+' : ''}${Math.round(p)}%)</td>`;
+        return `<td class="${inBand(d, f) ? 'ok' : 'miss'}">${amt(f.p50)} (${p >= 0 ? '+' : ''}${Math.round(p)}%)</td>`;
       };
       const f9 = d.f.find((x) => x.t === '09:00');
-      return `<tr><td>${shortDate(d.date)}${d.live ? '' : '<span class="tag">replay</span>'}</td><td>$${f2(a)}</td>${cell('09:00')}${cell('09:35')}` +
-        `<td class="wide">${f9 ? `${sgn(f9.hi - d.high)} / ${sgn(f9.lo - d.low)}` : '\u2013'}</td><td class="wide">${f2(d.high)} / ${f2(d.low)}</td>` +
+      return `<tr><td>${shortDate(d.date)}${d.live ? '' : '<span class="tag">replay</span>'}</td><td>${amt(a)}</td>${cell('09:00')}${cell('09:35')}` +
+        `<td class="wide">${f9 ? `${sgn(f9.hi - d.high)} / ${sgn(f9.lo - d.low)}` : '\u2013'}</td><td class="wide">${px(d.high)} / ${px(d.low)}</td>` +
         `<td><button type="button" class="link" data-d="${d.date}">Chart</button></td></tr>`;
     }).join('');
   for (const b of $('trackdays').querySelectorAll('button')) b.onclick = () => { viewDate = b.dataset.d; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
@@ -495,15 +522,15 @@ function renderTouch() {
       const day = i === 0 ? `${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}` : '';
       if (!v || v.hold_s == null) { rows.push(`<tr><td>${day}</td><td class="tr">${x.side} ${clock(x.time)}: no option prices</td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); return; }
       if (d.complete) { tot.hold_s += v.hold_s; tot.stop_s += v.stop_s; n++; if (v.hold_s > 0) wins++; }
-      const k = Math.round(v.strike * 10.03 / 5) * 5, kw = x.side === 'call' ? k + 100 : k - 100;
-      rows.push(`<tr><td>${day}</td><td class="tr"><span class="${x.side === 'call' ? 'down' : 'up'}">${x.side}</span> ${clock(x.time)} at ${f2(x.level)} (${cpName(x.cp)} ${x.side === 'call' ? 'high' : 'low'})${x.open ? '<span class="tag">open</span>' : ''}</td>` +
+      const k = Math.round(v.strike * K / 5) * 5, kw = x.side === 'call' ? k + 100 : k - 100;
+      rows.push(`<tr><td>${day}</td><td class="tr"><span class="${x.side === 'call' ? 'down' : 'up'}">${x.side}</span> ${clock(x.time)} at ${px(x.level)} (${cpName(x.cp)} ${x.side === 'call' ? 'high' : 'low'})${x.open ? '<span class="tag">open</span>' : ''}</td>` +
         `<td>${x.side === 'call' ? `${k}/${kw}` : `${k}/${kw}`}</td><td>$${v.credit_s.toLocaleString('en-US')}</td><td>${money(v.hold_s)}</td><td>${money(v.stop_s)}${v.stopped_s ? '<span class="tag">stopped</span>' : ''}</td></tr>`);
     });
   }
   $('touch').innerHTML = '<tr><th>Day</th><th style="text-align:left">Trade</th><th>SPX-equiv. strikes</th><th>Credit</th><th>Hold to close</th><th>2x stop</th></tr>' + rows.join('') +
     `<tr><th>Total</th><th style="text-align:left">${n} closed trade${n === 1 ? '' : 's'}${n ? `, ${wins} won (hold)` : ''}</th><th></th><th></th><th>${money(tot.hold_s)}</th><th>${money(tot.stop_s)}</th></tr>`;
   $('touchnote').innerHTML = 'Paper test, from the first live day. Every forecast high and low made so far today stays live. When SPY comes within $0.50 (about 5 SPX points) of one it sells a 0DTE call at a high, a put at a low; at most one of each a day, no entries after 3:45 pm. A level counts only after price has been more than $0.50 away from it. ' +
-    'Each trade is a 100-point credit spread (short strike at the chosen delta, long 100 SPX points further out), one SPX-sized position priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg); strikes shown as SPX equivalents (SPY \u00d7 10.03), approximate. 2x stop: bought back when the spread costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
+    'Each trade is a 100-point credit spread (short strike at the chosen delta, long 100 SPX points further out), one SPX-sized position priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg); strikes shown as SPX equivalents (SPY \u00d7 the current SPX/SPY ratio, rounded to 5), approximate. 2x stop: bought back when the spread costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
     (window.TOUCH_BT ? `<br>${window.TOUCH_BT}` : '');
 }
 // ---- Break trades: credit spreads in the direction of a forecast-level break (paper, from /api/touch).
@@ -518,10 +545,10 @@ function renderBreaks() {
     const day = `${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}`;
     if (!bs.length) { rows.push(`<tr><td>${day}</td><td class="tr"><span class="note">no break</span></td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); continue; }
     bs.forEach((x, i) => {
-      const lab = `${x.rule === 'low935' ? '<span class="down">call spread</span>' : '<span class="up">put spread</span>'} ${short[x.rule]} at ${f2(x.level)}`;
+      const lab = `${x.rule === 'low935' ? '<span class="down">call spread</span>' : '<span class="up">put spread</span>'} ${short[x.rule]} at ${px(x.level)}`;
       if (!x.priced) { rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab}: no option prices</td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); return; }
       if (!x.open) { tot[x.rule] = (tot[x.rule] || 0) + x.pnl; cnt[x.rule] = (cnt[x.rule] || 0) + 1; if (x.pnl > 0) won[x.rule] = (won[x.rule] || 0) + 1; }
-      const k = Math.round(x.strike * 10.03 / 5) * 5, kw = x.rule === 'low935' ? k + 100 : k - 100;
+      const k = Math.round(x.strike * K / 5) * 5, kw = x.rule === 'low935' ? k + 100 : k - 100;
       const at = x.exit_time ? ` ${clock(x.exit_time)}` : '';
       const how = { stopped: `stopped${at}`, target: `50% target${at}`, expired: 'held to close', open: 'open' }[x.exit_how];
       rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab} \u00b7 ${clock(x.time)}</td><td>${k}/${kw}</td><td>$${x.credit.toLocaleString('en-US')}</td><td>${how}</td><td>${money(x.pnl)}</td></tr>`);

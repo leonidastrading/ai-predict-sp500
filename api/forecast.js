@@ -8,8 +8,8 @@
 import { forecast, toMin } from '../lib/model.js';
 import { etParts, bars, regular, summarise, complete, preFromSummary } from '../lib/alpaca.js';
 import { modelFor } from '../lib/versions.js';
+import { spxPerSpy } from '../lib/spx.js';
 
-const SPX_PER_SPY = 10.03; // approximate; SPX is not available from Alpaca
 const PREOPEN_READY = toMin('09:16'); // 9:00 bar is on the free SIP feed 15 minutes later
 
 let cache = { key: null, sum: null };
@@ -134,6 +134,8 @@ export default async function handler(req, res) {
       else bars5.push({ t: st, o: b.o, h: b.h, l: b.l, c: b.c });
     }
     const lastBar = tb.length ? tb[tb.length - 1] : null;
+    // SPX points per SPY dollar from the prior session's closes (fixed 10.03 if the SPX close cannot be fetched).
+    const spx = await spxPerSpy(days);
     // After the close (or on a day with no session) show the session against its 9:35 forecast.
     const review = !live || (lastBar && toMin(lastBar.t) >= 959);
     const shown = review && morning.status === 'ok' ? morning : fc;
@@ -154,7 +156,9 @@ export default async function handler(req, res) {
       session_high: tb.length ? Math.max(...tb.map((b) => b.h)) : null,
       session_low: tb.length ? Math.min(...tb.map((b) => b.l)) : null,
       session_complete: Boolean(want || (lastBar && toMin(lastBar.t) >= 959) || !live),
-      spx_per_spy: SPX_PER_SPY,
+      spx_per_spy: spx.ratio,
+      spx_ratio_source: spx.source,
+      spx_ratio_date: spx.date,
       path_so_far: path,
       bars5,
       forecast: shown,
