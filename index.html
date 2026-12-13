@@ -64,8 +64,9 @@
   button.link { font: inherit; font-size: 13px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
   #viewing { margin-top: 8px; font-size: 13px; }
   #trackdays td:first-child, #touch td:first-child { white-space: nowrap; }
-  #touch td.tr, #brk td.tr { text-align: left; min-width: 250px; }
-  #brk td:first-child { white-space: nowrap; }
+  #touch td.tr, .setup td.tr { text-align: left; min-width: 250px; }
+  .setup td:first-child { white-space: nowrap; }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
   @media (max-width: 600px) { #trackdays .wide, #tracksum .wide { display: none; } }
 </style>
 </head>
@@ -98,9 +99,17 @@
   <div class="tablewrap"><table id="touch"></table></div>
   <p class="note" id="touchnote">Loading the tally…</p>
 
-  <h2>Break trades (paper)</h2>
-  <div class="tablewrap"><table id="brk"></table></div>
-  <p class="note" id="brknote"></p>
+  <h2>Three setups (paper)</h2>
+  <p class="note">The three trades that held up best in the backtests of 12–13 Dec 2026. Each is tracked on its own from 8 Dec 2026, one SPX-sized position priced with SPY 0DTE options × 10 (last trade, 1 cent slippage, $1 a leg); strikes shown as SPX equivalents. Today’s trades count in the totals only after the close.</p>
+  <h3>1 · 9:35 low touch → sell 30-delta call spread</h3>
+  <div class="tablewrap"><table id="setA"></table></div>
+  <p class="note" id="setAnote"></p>
+  <h3>2 · 11:00 high break → sell 20-delta put spread</h3>
+  <div class="tablewrap"><table id="setB"></table></div>
+  <p class="note" id="setBnote"></p>
+  <h3>3 · Forecast low touch → sell 40-delta put spread</h3>
+  <div class="tablewrap"><table id="setC"></table></div>
+  <p class="note" id="setCnote"></p>
 
   <h2 id="scoreh">Today's open forecasts vs what happened</h2>
   <div class="tablewrap"><table id="score"></table></div>
@@ -536,33 +545,52 @@ function renderTouch() {
     'Each trade is a 100-point credit spread (short strike at the chosen delta, long 100 SPX points further out), one SPX-sized position priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg); strikes shown as SPX equivalents (SPY \u00d7 the current SPX/SPY ratio, rounded to 5), approximate. 2x stop: bought back when the spread costs twice the credit. Today\u2019s trades are marked at the latest prices and count in the total only after the close.' +
     (window.TOUCH_BT ? `<br>${window.TOUCH_BT}` : '');
 }
-// ---- Break trades: credit spreads in the direction of a forecast-level break (paper, from /api/touch).
+// ---- Three setups (paper, from /api/touch): one table each.
+function setupTable(id, rows, note) {
+  const el = $(id); el.className = 'setup';
+  let n = 0, won = 0, tot = 0;
+  const html = [];
+  for (const r of rows) {
+    if (r.none) { html.push(`<tr><td>${r.day}</td><td class="tr"><span class="note">${r.none}</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>`); continue; }
+    if (r.noprice) { html.push(`<tr><td>${r.day}</td><td class="tr">${r.lab}: no option prices</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>`); continue; }
+    if (r.closed) { n++; tot += r.pnl; if (r.pnl > 0) won++; }
+    html.push(`<tr><td>${r.day}</td><td class="tr">${r.lab}</td><td>${r.strikes}</td><td>$${Math.round(r.credit).toLocaleString('en-US')}</td><td>${r.exit}</td><td>${money(r.pnl)}</td></tr>`);
+  }
+  el.innerHTML = '<tr><th>Day</th><th style="text-align:left">Trade</th><th>SPX-equiv. strikes</th><th>Credit</th><th>Exit</th><th>P/L</th></tr>' + html.join('') +
+    `<tr><th>Total</th><th style="text-align:left">${n} closed, ${won} won${n ? `, avg ${money(tot / n)}` : ''}</th><th></th><th></th><th></th><th>${money(tot)}</th></tr>`;
+  $(id + 'note').innerHTML = note;
+}
 function renderBreaks() {
   const t = touch;
-  if (!t || t.status !== 'ok') { $('brk').innerHTML = ''; $('brknote').textContent = t && t.message ? t.message : ''; return; }
-  const short = { low935: '9:35 low break', high1100: '11:00 high break' };
-  const tot = {}, cnt = {}, won = {};
-  const rows = [];
-  for (const d of [...t.days].reverse()) {
-    const bs = d.breaks || [];
-    const day = `${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}`;
-    if (!bs.length) { rows.push(`<tr><td>${day}</td><td class="tr"><span class="note">no break</span></td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); continue; }
-    bs.forEach((x, i) => {
-      const lab = `${x.rule === 'low935' ? '<span class="down">call spread</span>' : '<span class="up">put spread</span>'} ${short[x.rule]} at ${px(x.level)}`;
-      if (!x.priced) { rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab}: no option prices</td><td>\u2013</td><td>\u2013</td><td>\u2013</td><td>\u2013</td></tr>`); return; }
-      if (!x.open) { tot[x.rule] = (tot[x.rule] || 0) + x.pnl; cnt[x.rule] = (cnt[x.rule] || 0) + 1; if (x.pnl > 0) won[x.rule] = (won[x.rule] || 0) + 1; }
-      const k = Math.round(x.strike * K / 5) * 5, kw = x.rule === 'low935' ? k + 100 : k - 100;
-      const at = x.exit_time ? ` ${clock(x.exit_time)}` : '';
-      const how = { stopped: `stopped${at}`, target: `50% target${at}`, expired: 'held to close', open: 'open' }[x.exit_how];
-      rows.push(`<tr><td>${i ? '' : day}</td><td class="tr">${lab} \u00b7 ${clock(x.time)}</td><td>${k}/${kw}</td><td>$${x.credit.toLocaleString('en-US')}</td><td>${how}</td><td>${money(x.pnl)}</td></tr>`);
-    });
-  }
-  const totRow = (id) => `<tr><th>Total</th><th style="text-align:left">${short[id]}: ${cnt[id] || 0} closed, ${won[id] || 0} won</th><th></th><th></th><th></th><th>${money(tot[id] || 0)}</th></tr>`;
-  $('brk').innerHTML = '<tr><th>Day</th><th style="text-align:left">Trade</th><th>SPX-equiv. strikes</th><th>Credit</th><th>Exit</th><th>P/L</th></tr>' + rows.join('') + totRow('low935') + totRow('high1100');
-  $('brknote').innerHTML = '<b>9:35 low break:</b> when SPY trades at or below the 9:35 forecast low (after being more than $0.50 above it), sell a 30-delta 0DTE call spread, 100 SPX points wide; buy it back if it costs twice the credit, otherwise hold to the close. ' +
-    '<b>11:00 high break:</b> when SPY trades at or above the 11:00 forecast high (after being more than $0.50 below it), sell a 20-delta put spread, 100 points wide; buy it back at half the credit, no stop, otherwise hold to the close. At most one of each a day, no entries after 3:45 pm. ' +
-    'Paper, from 8 Dec 2026, one SPX-sized position priced with SPY 0DTE options \u00d7 10 (last trade, 1 cent slippage, $1 a leg). ' +
-    '<br>From 12 Dec 2026 any trade at the level triggers (before: $0.50 through it); every day shown is rebuilt with this rule. The backtest below used the $0.50 version, so it does not describe this rule exactly.<br><b>Backtest (real SPX 0DTE bid/ask, Jan 2022 \u2013 4 Dec 2026):</b> 9:35 call spread +$71 a trade over 498 trades, +$35,242, max drawdown \u2212$9,880, worst trade \u2212$2,129, down only in 2025 (\u2212$2,377). 11:00 put spread +$83 a trade over 358 trades, +$29,726, max drawdown \u2212$3,571, about flat in 2023; with no stop one trade can lose up to the $10,000 width. Both rules were picked after looking at the same years, so these figures flatter them.';
+  if (!t || t.status !== 'ok') { for (const id of ['setA', 'setB', 'setC']) { $(id).innerHTML = ''; $(id + 'note').textContent = t && t.message ? t.message : ''; } return; }
+  const dayLab = (d) => `${shortDate(d.date)}${d.complete ? '' : '<span class="tag">today</span>'}`;
+  const brkRows = (rule, call) => [...t.days].reverse().map((d) => {
+    const x = (d.breaks || []).find((b) => b.rule === rule);
+    if (!x) return { day: dayLab(d), none: call ? 'no touch' : 'no break' };
+    const lab = `${call ? '<span class="down">call spread</span>' : '<span class="up">put spread</span>'} at ${px(x.level)} · ${clock(x.time)}${x.open ? '<span class="tag">open</span>' : ''}`;
+    if (!x.priced) return { day: dayLab(d), noprice: true, lab };
+    const k = Math.round(x.strike * K / 5) * 5, kw = call ? k + 100 : k - 100, at = x.exit_time ? ` ${clock(x.exit_time)}` : '';
+    return { day: dayLab(d), lab, strikes: `${k}/${kw}`, credit: x.credit, closed: !x.open, pnl: x.pnl,
+      exit: { stopped: `stopped${at}`, target: `50% target${at}`, expired: 'held to close', open: 'open' }[x.exit_how] };
+  });
+  setupTable('setA', brkRows('low935', true),
+    '<b>Rule:</b> after 9:35, once SPY has been more than $0.50 above the 9:35 forecast low, any trade at that low sells a 30-delta 0DTE call spread, 100 SPX points wide. Buy it back if it costs twice the credit (1x stop), otherwise hold to the close. One a day, no entries after 3:45 pm.' +
+    '<br><b>Backtest</b> (real SPX 0DTE bid/ask, 2022 – 4 Dec 2026): 598 trades, 61% won, +$83 a trade, +$49,364, max drawdown −$5,391, worst trade −$1,904, positive every year. Without the stop the drawdown was about −$22,000.');
+  setupTable('setB', brkRows('high1100', false),
+    '<b>Rule:</b> after 11:00, once SPY has been more than $0.50 below the 11:00 forecast high, a trade $0.50 above that high sells a 20-delta 0DTE put spread, 100 points wide. Buy it back at half the credit; no stop; otherwise hold to the close. One a day, no entries after 3:45 pm.' +
+    '<br><b>Backtest:</b> 358 trades, 95% won, +$83 a trade, +$29,726, max drawdown −$3,571, about flat in 2023. With no stop one trade can lose up to the $10,000 width. On a plain touch instead of $0.50 through it fell to +$15 a trade.');
+  const putRows = [...t.days].reverse().map((d) => {
+    const x = d.trades.find((y) => y.side === 'put');
+    if (!x) return { day: dayLab(d), none: 'no touch' };
+    const v = x.v['0.4'];
+    const lab = `<span class="up">put spread</span> at ${px(x.level)} (${cpName(x.cp)} low) · ${clock(x.time)}${x.open ? '<span class="tag">open</span>' : ''}`;
+    if (!v || v.stop_s == null) return { day: dayLab(d), noprice: true, lab };
+    const k = Math.round(v.strike * K / 5) * 5;
+    return { day: dayLab(d), lab, strikes: `${k}/${k - 100}`, credit: v.credit_s, closed: !x.open, pnl: v.stop_s, exit: v.stopped_s ? 'stopped' : (x.open ? 'open' : 'held to close') };
+  });
+  setupTable('setC', putRows,
+    '<b>Rule:</b> the first time SPY comes within $0.50 of any forecast low made so far today (after being more than $0.50 above it) sells a 40-delta 0DTE put spread, 100 points wide. Buy it back if it costs twice the credit, otherwise hold to the close. One a day, no entries after 3:45 pm. (The same put as in the touch tally below, 40-delta column, 2x stop.)' +
+    '<br><b>Backtest:</b> 947 trades, +$51 a trade, +$47,804, positive every year (2022 +$6,469, 2023 +$9,681, 2024 +$20,847, 2025 +$5,737, 2026 +$5,070). Held to the close without the stop it lost money. It was the best of many combinations tested on the same years, so treat it as the least proven of the three.');
 }
 
 async function loadTouch() {
