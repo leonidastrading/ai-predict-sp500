@@ -86,7 +86,7 @@
     <div class="views" id="views"></div>
     <svg id="chart" viewBox="0 0 900 710" role="img" aria-label="SPY price today with up-day and down-day path bands"></svg>
     <div class="legend">
-      <span><span class="sw" style="background:var(--path)"></span>SPY so far</span>
+      <span><span class="sw" style="background:var(--up)"></span><span class="sw" style="background:var(--down)"></span>SPY 5-minute candles</span>
       <span><span class="sw" style="background:var(--up-soft)"></span>Up-day paths (25–75%, lighter 10–90%)</span>
       <span><span class="sw" style="background:var(--down-soft)"></span>Down-day paths</span>
       <span><span class="sw" style="background:var(--accent)"></span>Forecast high/low zone</span>
@@ -271,8 +271,8 @@ function draw(d, f, sel) {
     s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1.2" opacity=".85"/>`;
     s += `<rect x="${cx - bw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${bw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}" opacity=".75"/>`;
   }
-  // path so far
-  if (d.path_so_far.length) {
+  // path so far: only when there are no candles yet (the candles alone show the price, 13 Dec 2026)
+  if (!bars.length && d.path_so_far.length) {
     const pts = d.path_so_far.map((p) => `${X(toMin(p.t))},${Y(p.c)}`).join(' ');
     s += `<polyline points="${pts}" fill="none" stroke="${css('--path')}" stroke-width="2.2"/>`;
   }
