@@ -13,7 +13,11 @@ async function optionBars(symbols, date, headers) {
   const out = new Map();
   let token = null;
   for (let page = 0; page < 10; page++) {
-    const q = new URLSearchParams({ symbols: symbols.join(','), timeframe: '1Min', start: `${date}T13:00:00Z`, end: `${date}T21:30:00Z`, limit: '10000', sort: 'asc' });
+    // Without a paid real-time plan Alpaca refuses option data from the last 15 minutes
+    // (it reports this as "OPRA agreement is not signed"), so stop 16 minutes before now.
+    const end = new Date(Math.min(Date.parse(`${date}T21:30:00Z`), Date.now() - 16 * 60e3)).toISOString();
+    if (end <= `${date}T13:00:00Z`) return out;
+    const q = new URLSearchParams({ symbols: symbols.join(','), timeframe: '1Min', start: `${date}T13:00:00Z`, end, limit: '10000', sort: 'asc' });
     if (token) q.set('page_token', token);
     const r = await fetch(`${OPT}?${q}`, { headers });
     if (!r.ok) throw new Error(`Alpaca options data: HTTP ${r.status} ${(await r.text()).slice(0, 160)}`);
@@ -96,7 +100,11 @@ export default async function handler(req, res) {
       const iex = (await bars({ timeframe: '1Min', start: new Date(now.getTime() - 20 * 60e3).toISOString(), feed: 'iex' }, headers))
         .filter((b) => b.date === nowEt.date && regular(b) && (!lastSip || b.hm > lastSip));
       tb = tb.concat(iex).map((b) => ({ t: b.hm, o: b.o, h: b.h, l: b.l, c: b.c }));
-      if (tb.length && nowEt.date >= LIVE_FROM) out.push(await runDay(nowEt.date, sum, tb, null, headers, nowMin));
+      // A failure on today's live prices should not blank the completed days.
+      if (tb.length && nowEt.date >= LIVE_FROM) {
+        try { out.push(await runDay(nowEt.date, sum, tb, null, headers, nowMin)); }
+        catch (e) { console.error('touch: today', e); }
+      }
     }
     res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=120');
     res.status(200).json({ status: 'ok', live_from: LIVE_FROM, break_rules: BREAKS.map((r) => ({ id: r.id, name: r.name })), as_of_et: `${nowEt.date} ${nowEt.hm}`, days: out });
