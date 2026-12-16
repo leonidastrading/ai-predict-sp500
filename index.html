@@ -131,7 +131,7 @@
   <h2>About</h2>
   <ul class="note">
     <li>Model: median and 10%/90% quantile regressions on the range so far, the move so far, the opening gap, the last 1, 5 and 22 days' ranges, 22-day volatility, Monday, Friday and monthly-expiry Friday. From 14 Dec 2026 (model v4) it also uses yesterday's return, the 5-day return and how far the last close sits below the highest close of the last 22 sessions: after a recent decline it forecasts a wider range, at a high a narrower one. Up to 12:00 it also uses the overnight action to 9:00 ET: the range from yesterday's close through after-hours and pre-market, and pre-market volume against its 20-day norm. A neural net and gradient boosting were tested and did not beat it.</li>
-    <li>Forecast high and low (from 9:35): the forecast range is split between a new high and a new low according to where the price sits in the range so far. Near the low, most of the extra range goes below; near the high, above. Where the forecast equals the level already made, the chart labels it the day's high or low: no new extreme is expected there.</li>
+    <li>Forecast high and low (from 9:35): the forecast range is split between a new high and a new low according to where the price sits in the range so far. Near the low, most of the extra range goes below; near the high, above. Where the forecast equals the level already made, the chart marks it "(made)": no new extreme is expected there.</li>
     <li>Pre-open forecast: made from the 9:00 ET pre-market price and shown from about 9:16 ET (the free data feed runs 15 minutes behind) until the 9:35 forecast replaces it.</li>
     <li id="train"></li>
     <li>Live data: Alpaca (SPY, consolidated tape including pre-market and after-hours up to 16 minutes ago, plus IEX for the latest minutes). <span id="ratio">SPX points are SPY × the SPX/SPY ratio from the prior session's closes</span>. There is no VIX input.</li>
@@ -234,13 +234,14 @@ function draw(d, f, sel) {
       // Several forecasts at the same level (usually the day's high or low, unchanged) share one label.
       const same = lvl.find((o) => o.what === what && o.v === px(v));
       if (same) { same.plus = true; continue; }
-      lvl.push({ key, what, v: px(v), x0, y, up: lbl === 'high', col });
+      lvl.push({ key, what, made: what.startsWith("day's"), v: px(v), x0, y, up: lbl === 'high', col });
     }
   }
   const boxes = [];
   const hit = (b) => boxes.some((o) => b.x1 < o.x2 + 4 && b.x2 > o.x1 - 4 && b.y1 < o.y2 && b.y2 > o.y1);
   for (const o of lvl) {
-    const name = one ? `${o.what} ${o.v}` : `${o.plus ? 'from ' : ''}${clock(o.key)} ${o.what} ${o.v}`;
+    // Labels carry no 'high'/'low' word: the line's position says which it is. '(made)' = the level already reached, not a new target.
+    const name = (one ? `forecast ${o.v}` : `${o.plus ? 'from ' : ''}${clock(o.key)} ${o.v}`) + (o.made ? ' (made)' : '');
     const w = name.length * 6.7;
     // A late forecast has no room to the right of its dot (the bands and the zone bar are there): put the label to the left of the dot.
     const late = o.x0 + 4 + w > W - R - 14;
