@@ -172,7 +172,7 @@ function draw(d, f, sel) {
   sel = sel || (f ? [[f.checkpoint, f]] : []);
   const svg = $('chart');
   const narrow = svg.parentElement.clientWidth < 600;
-  const W = narrow ? 520 : 900, H = narrow ? 777 : 710, L = 48, R = 10, T = 14, B = 34;
+  const W = narrow ? 520 : 900, H = narrow ? 777 : 710, L = 48, R = 22, T = 14, B = 34;   // R holds the high/low zone bars, to the right of the last candle
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const tmin = 570, tmax = 960;
   const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
@@ -187,6 +187,8 @@ function draw(d, f, sel) {
   let lo = Math.min(...ys), hi = Math.max(...ys); const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
   const X = (m) => L + (m - tmin) / (tmax - tmin) * (W - L - R);
   const Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);   // 5-minute candle body width
+  const zoneX = W - R + bw / 2 + 4;   // zone bars sit in the right margin, clear of the 4:00 candle (they used to cover the last candles of the day)
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   let s = '', labels = '';
   const halo = `stroke="${css('--panel')}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
@@ -215,7 +217,7 @@ function draw(d, f, sel) {
     // high/low zone (25-75%) for the band forecast
     for (const k of ['projected_high', 'projected_low']) {
       const y1 = Y(f[k]['0.25']), y2 = Y(f[k]['0.75']);
-      s += `<rect x="${W - R - 10}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${LVL_COL[f.checkpoint] || css('--accent')}" opacity=".8" rx="2"/>`;
+      s += `<rect x="${zoneX}" y="${Math.min(y1, y2)}" width="8" height="${Math.max(2, Math.abs(y2 - y1))}" fill="${LVL_COL[f.checkpoint] || css('--accent')}" opacity=".8" rx="2"/>`;
     }
   }
   // high/low level lines of every selected forecast, from the time it was made to the close
@@ -226,7 +228,7 @@ function draw(d, f, sel) {
     const x0 = key === '09:00' ? X(570) : X(toMin(key));
     for (const [k, lbl] of [['projected_high', 'high'], ['projected_low', 'low']]) {
       const v = g[k]['0.5'], y = Y(v);
-      s += `<line x1="${x0}" x2="${W - R - 12}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="1.4" stroke-dasharray="3 3"/>`;
+      s += `<line x1="${x0}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="1.4" stroke-dasharray="3 3"/>`;
       s += `<circle cx="${x0}" cy="${y}" r="2.5" fill="${col}"/>`;
       // When the forecast equals the high/low already made by this checkpoint, it is the day's actual level, not a new target.
       const made = lbl === 'high' ? g.high_so_far : g.low_so_far;
@@ -266,7 +268,6 @@ function draw(d, f, sel) {
     s += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="${css('--muted')}" stroke-width="1" opacity=".5"/>`;
   }
   // faint 5-minute candles: wick = high to low, body = open to close
-  const bw = Math.max(1.5, (X(575) - X(570)) * 0.6);
   for (const b of bars) {
     const cx = X(toMin(b.t) + 5), up = b.c >= b.o, col = css(up ? '--up' : '--down');
     s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1.2" opacity=".85"/>`;
